@@ -21,7 +21,7 @@ Piko is a Manifest V3 Chrome extension for contextual media downloading on Insta
   - `src/`
   - `styles/`
   - `references/extension-references/`
-- There is no build pipeline, package manager setup, or bundler. The extension is plain JavaScript loaded directly by `manifest.json`.
+- There is no build pipeline or bundler. The extension is plain JavaScript loaded directly by `manifest.json`. `package.json` is for tests and packaging only.
 
 Do not reintroduce the old wrapper folder unless there is a strong packaging reason. Chrome should load the repository root as the unpacked extension.
 
@@ -38,44 +38,20 @@ The `references/extension-references/` folder is intentionally separate from the
 
 ## Validation Commands
 
-Run these before handing off changes:
-
 ```sh
-for f in $(find . -path ./.git -prune -o -name '*.js' -print | sort); do
-  node --check "$f" || exit 1
-done
+npm install
+npx playwright install --no-shell chromium
+npm test
 ```
 
-```sh
-node - <<'NODE'
-const fs = require('fs');
-const manifest = JSON.parse(fs.readFileSync('manifest.json', 'utf8'));
-const missing = [];
-function check(path) {
-  if (!fs.existsSync(path)) missing.push(path);
-}
-if (manifest.options_page) check(manifest.options_page);
-if (manifest.background?.service_worker) check(manifest.background.service_worker);
-for (const script of manifest.content_scripts || []) {
-  for (const js of script.js || []) check(js);
-  for (const css of script.css || []) check(css);
-}
-console.log(JSON.stringify({
-  name: manifest.name,
-  short_name: manifest.short_name,
-  version: manifest.version,
-  missing
-}, null, 2));
-if (missing.length) process.exit(1);
-NODE
-```
+`npm test` runs the unit tests, the smoke scripts, and the real extension in Chromium against stand-in pages. `npm run package` writes `dist/piko-<version>.zip`. GitHub Actions runs `npm test` on pull requests and on `main`.
 
 ## Manifest Overview
 
 `manifest.json` defines:
 
 - MV3 extension name: `Piko`
-- Permissions: `storage`
+- Permissions: `storage` and `activeTab`
 - Hosts:
   - Instagram pages and CDN hosts
   - YouTube web pages
@@ -88,8 +64,8 @@ NODE
   - isolated-world content stack at `document_idle`
 - YouTube content scripts:
   - shared settings/filename/downloader utilities
-  - shared icons/toasts
-  - YouTube thumbnail UI and content controller
+  - shared save task, theme, icons, toasts and docks
+  - transcript reader, frame capture, YouTube controls and content controller
 
 Keep manifest-listed file paths relative to the repo root.
 
@@ -98,28 +74,31 @@ Keep manifest-listed file paths relative to the repo root.
 ### Shared Modules
 
 - `src/shared/messages.js`
-  - Defines the small message/event vocabulary (bridge route-change events, undo).
+  - Defines the small message/event vocabulary (bridge route-change events, undo, open settings).
   - Also hosts `IG_BULK_FILENAME_PRESETS` and `IG_BULK_DEFAULT_SETTINGS`.
 - `src/shared/settingsStore.js`
   - Central settings load, normalize, patch, and subscribe helper.
-  - Uses `chrome.storage.local`.
+  - Uses `chrome.storage.local`. Patches are queued, so send only the fields that changed.
   - This should remain the single source of truth for settings.
-  - Current fields include `filenamePattern`, `filenamePreset`, `showFeedButton`, `selectedFolderName`, `lastUiMode`, `showReliabilityToasts`, and `enableKeyboardShortcuts`.
+  - Current fields include `filenamePattern`, `filenamePreset`, `showFeedButton`, `folders` (one name per site), `showReliabilityToasts`, and `enableKeyboardShortcuts`.
 - `src/shared/filename.js`
   - Shared filename sanitization and pattern application.
-  - Supports placeholders such as `{username}`, `{takenAt}`, `{id}`, `{type}`, and `{index}`.
+  - Supports placeholders such as `{username}`, `{title}`, `{date}`, `{takenAt}`, `{id}`, `{type}`, and `{index}`.
+  - Marks a name as stable when it contains a lasting id. Only then does an existing file count as already saved.
 - `src/shared/downloadHistory.js`
-  - Records recent downloads, exposes list/clear/getLastBatch, and supports undoing the last folder batch via the downloader directory handle.
+  - Records recent downloads, exposes list/clear/getLastBatch, and undoes the last folder batch. Undo checks the site, folder and file size, and keeps what it could not remove.
 - `src/shared/shortcuts.js`
   - Optional page keyboard shortcuts (S save current, A toggle Select), ignored while typing.
 
 ### Download Flow
 
+- `src/downloads/saveTask.js`
+  - Every save goes through `IgBulkSaveTask.run`: folder, find media, download, report, offer Undo or Try again.
+  - Chrome only shows folder prompts for a few seconds after a click, so the folder always comes before any request.
 - `src/downloads/downloader.js`
-  - Handles blob fetching, anchor downloads, File System Access folder selection, persisted directory handles, and bulk writes.
-  - Exposes `downloadSingle`, `downloadBulk`, `saveBlobItem`, `chooseBulkDirectory`, and related helpers.
-  - Bulk downloads use the File System Access API when available.
-  - Single downloads try a saved directory handle first, then fall back to a normal browser download.
+  - Fetches with retries and a stall timeout, writes to the chosen folder, and removes anything half-written.
+  - `downloadBulk` takes items with a `url` or their own `load()`, so thumbnails, transcripts and screenshots use the same path as Instagram media.
+  - Folder handles live in the page origin's IndexedDB. That is why each site has its own folder.
 
 ### Instagram Flow
 
@@ -152,6 +131,7 @@ and the main-world script is reduced to a slim helper.
   - Classifies routes (including `/reels/{code}`), mounts/unmounts UI,
     coordinates settings, calls the resolver, and starts downloads.
   - Resolution order everywhere: shortcode API, marked media-id API, DOM.
+  - A 429 or a login error stops a batch early. What was found is saved, and the message says what is missing.
 - `src/ui/ProfileSideMenu.js`
   - Site-derived bottom menu with visible/profile/select/folder actions.
 - `src/ui/ProfileHoverButtons.js`
@@ -171,32 +151,34 @@ download everything.
 ### YouTube Flow
 
 - `src/content/youtubeContent.js`
-  - Detects YouTube watch pages and homepage routes.
-  - Tracks YouTube SPA navigation.
-  - Adds thumbnail download controls to:
-    - current watch page
-    - homepage video cards
-    - recommended/sidebar video cards
-  - Scopes watch-page placement to visible `ytd-watch-metadata` actions.
-  - Manages explicit Select mode and batch downloading.
+  - Classifies routes as watch, Shorts, listing or other, and follows YouTube's own navigation events.
+  - Adds card controls to every listing, the action-row buttons under a video, and the Screenshot button.
+  - Manages Select mode. Failed items stay selected.
 - `src/ui/YouTubeThumbnailControl.js`
-  - Watch-page thumbnail button.
-  - Direct thumbnail-surface controls.
-  - YouTube page menu.
-  - Bottom selected-thumbnails menu with previews.
+  - Action-row buttons. Their size, shape, color and type are read from the native button beside them.
+  - Player Screenshot button (`ytp-button`, before Settings). Its tip is placed on the player because YouTube's controls clip it.
+  - Card controls sit top left, the one corner YouTube leaves free, at a `z-index` just above the hover preview.
+- `src/media/youtubeFrame.js`
+  - Draws the current frame to a canvas at the click, then encodes it. Reports ads, protected videos and videos that have not loaded.
+- `src/media/youtubeTranscript.js`
+  - Opens YouTube's transcript panel by its place on the page, not its words, so it works in every language.
+  - Reads until the rows stop growing, then closes the panel and description again. It fails rather than save part of a transcript.
 
 ### Popup Flow
 
 - `popup.html`
 - `src/popup/popup.js`
 - `styles/popup.css`
-  - Reports whether the active page is supported.
-  - Shows the remembered folder.
-  - Lists recent downloads with undo-last-batch and clear-history actions.
+  - Shows the folder for each site.
+  - Lists recent downloads with undo-last-batch and clear-history actions. Undo runs in an open tab on the same site, which is the only place that can reach the folder.
   - Opens settings, Instagram, or YouTube.
   - Remains secondary to the on-page experience.
 
-### Smoke Scripts
+### Tests
+
+- `tests/unit.test.mjs`: file names, settings, result messages.
+- `tests/browser-instagram.test.mjs` and `tests/browser-youtube.test.mjs`: the real extension against stand-in pages, including failures, limits, cancel and undo.
+- `tests/harness.mjs`: launches Chromium and prepares a private folder.
 
 - `scripts/smoke.mjs`
   - Manifest path checks plus filename preset/`applyPattern` smoke coverage via `node:vm`.
@@ -212,12 +194,19 @@ download everything.
 - `src/ui/icons.js`
   - Local inline SVG icon system.
   - Exposes `window.IgBulkIcons.icon(name)`.
+- `src/ui/theme.js`
+  - Sets `data-piko-theme` from the site's own theme.
+- `src/ui/Dock.js` and `src/ui/SelectionDock.js`
+  - The one bottom bar every menu is made of, and its Select-mode version.
+  - Publishes its width as `data-piko-dock`, which Memo uses to sit beside it.
 - `src/ui/ToastHost.js`
-  - Shared structured toast host with neutral/success/warning/error/progress states.
+  - Shared structured toast host with neutral/success/warning/error/progress states and one action.
 - `styles/content.css`
   - Shared site-derived tokens, bottom menus, overlays, selection states, and toasts.
 - `styles/options.css`
   - Options page styling using the same product language.
+
+Motion: transitions only, transform and opacity only, 220ms in and 140ms out with one ease-out curve, a 0.97 press, nothing on keyboard actions, and fades alone under reduced motion.
 
 Internal class names still use the historical `ig-bulk-*` namespace. That is implementation detail, not product branding. Avoid renaming it casually because it touches CSS, runtime selectors, and cleanup logic.
 
@@ -239,7 +228,7 @@ Internal class names still use the historical `ig-bulk-*` namespace. That is imp
   - Grid tiles keep direct download and Select-mode controls.
 - YouTube:
   - Watch pages expose compact Thumbnail and Transcript controls beside the visible native action area.
-  - On watch pages, the bottom Select/Settings rail appears only after scrolling past `#description`, and hides again when scrolling back up.
+  - On watch pages, the bottom menu appears only after the action row scrolls away, and hides again when scrolling back up. Shorts have no bottom menu, because it would cover the caption.
   - Homepage, search, subscriptions, channel, and recommended cards expose a direct thumbnail control.
   - Selection affordances appear only during Select mode.
   - The batch menu remains visible during Select mode, including its empty, progress, and completion states.
@@ -254,13 +243,15 @@ Internal class names still use the historical `ig-bulk-*` namespace. That is imp
 - Instagram returns HTTP 429 when rate limited. The resolver surfaces this as a typed error and the controller shows a dedicated toast; bulk flows stop early instead of hammering the API.
 - Selected profile tiles and per-post resolution fall back to the media already rendered inside their matching tile when the API returns nothing.
 - Instagram and YouTube are SPAs. Any UI injection must be idempotent, route-aware, and cleaned up on navigation.
-- Avoid heavy MutationObserver work on scrolling grids. Throttle/debounce DOM scans and prefer adding one small overlay per stable media container.
+- Avoid heavy MutationObserver work on scrolling grids. Throttle DOM scans rather than debounce them, or a page that never settles is never scanned.
+- In a narrow window YouTube may move its Save button into its More menu to make room for Piko's two.
 - Persisted File System Access handles may behave differently across page origins. The downloader already falls back to browser downloads when a saved handle is unavailable or stale.
 - Live download QA requires being logged into Instagram/YouTube in Chrome and reloading the unpacked extension.
 
 ## Safe Development Guidelines
 
 - Keep the no-build plain JS structure unless a future task explicitly asks for tooling.
+- Give each fixed bug a test that fails without the fix.
 - Use `apply_patch` or normal source edits; avoid generated bundle churn.
 - After moving files, always validate manifest-listed paths.
 - Do not copy code from the reference extensions that were previously in the workspace. They were used only as architectural inspiration.
@@ -272,23 +263,13 @@ Internal class names still use the historical `ig-bulk-*` namespace. That is imp
   - Filename behavior belongs in `src/shared/filename.js`.
 - Keep UI compact, contextual, and native-feeling. Preserve the shared bottom-menu structure and avoid large panels, dashboards, or layout-shifting injections.
 
-## Recommended Next Steps
+## Manual Checks Before A Release
 
-1. Reload the unpacked extension from the repo root and smoke-test current behavior.
-2. Manually verify Instagram:
-   - feed image/video/carousel download
-   - modal post/reel download
-   - profile hover download
-   - profile multi-select with mixed image/reel/carousel selections
-   - full-profile bulk download (Profile action)
-3. Manually verify YouTube:
-   - watch-page thumbnail download
-   - watch-page transcript download
-   - homepage card thumbnail download/select
-   - recommended/sidebar thumbnail download/select
-   - selected-thumbnail dock preview and batch download
-4. Run `node scripts/smoke.mjs`, `node scripts/smoke-history.mjs`, `node scripts/smoke-instagram.mjs`, and `node scripts/smoke-youtube-transcript.mjs` after shared-module, resolver, or transcript changes.
-5. Consider adding extension icons/assets before Chrome Web Store packaging.
+The tests use stand-in pages, so check the real sites once, signed in:
+
+1. Instagram: feed image, video and carousel; a post opened over a profile; a private account you follow; a story and a highlight; Select mode; a full profile.
+2. YouTube: thumbnail, transcript and Screenshot on a video, in theater and full screen; a Short; search, a channel and a playlist in Select mode.
+3. Both: light and dark, choosing a folder for the first time, Undo from the message and from the popup.
 
 ## Git Notes
 

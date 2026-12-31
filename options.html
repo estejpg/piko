@@ -3,75 +3,69 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Piko Options</title>
+    <title>Piko settings</title>
+    <link rel="stylesheet" href="styles/base.css">
     <link rel="stylesheet" href="styles/options.css">
   </head>
   <body>
-    <main class="options">
-      <header class="options__header">
+    <main>
+      <header>
         <img src="icons/piko-browser-logo.svg" alt="">
-        <div>
-          <h1>Piko</h1>
-          <p>Lightweight controls for Instagram and YouTube.</p>
-        </div>
+        <h1>Piko settings</h1>
+        <p id="status" class="muted" role="status"></p>
       </header>
 
-      <section class="settings-list" aria-label="Piko settings">
-        <label class="setting-row setting-row--stacked">
-          <span>
-            <strong>Filename preset</strong>
-            <small>Choose a ready-made pattern or switch to custom.</small>
-          </span>
+      <section aria-labelledby="names-title">
+        <h2 id="names-title">File names</h2>
+        <label class="field">
+          <span>Format</span>
           <select id="filenamePreset"></select>
         </label>
-
-        <label class="setting-row setting-row--stacked">
-          <span>
-            <strong>Filename pattern</strong>
-            <small>Use {username}, {takenAt}, {id}, {type}, and {index}.</small>
-          </span>
-          <input id="filenamePattern" type="text" spellcheck="false">
+        <label class="field">
+          <span>Pattern</span>
+          <input id="filenamePattern" type="text" spellcheck="false" autocomplete="off">
         </label>
+        <div class="tokens" id="tokens" role="group" aria-label="Add to the pattern"></div>
+        <p class="preview" id="preview"></p>
+      </section>
 
-        <label class="setting-row">
-          <span>
-            <strong>Resolution notices</strong>
-            <small>Show brief toasts when media resolution falls back or health checks report an issue.</small>
-          </span>
-          <input id="showReliabilityToasts" type="checkbox">
-        </label>
+      <section aria-labelledby="folders-title">
+        <h2 id="folders-title">Folders</h2>
+        <dl>
+          <div class="row"><dt>Instagram</dt><dd data-folder="instagram"></dd></div>
+          <div class="row"><dt>YouTube</dt><dd data-folder="youtube"></dd></div>
+        </dl>
+        <p class="muted">Chrome keeps a separate folder for each site. Choose one with the folder button in Piko’s menu there.</p>
+      </section>
 
-        <label class="setting-row">
+      <section aria-labelledby="page-title">
+        <h2 id="page-title">On the page</h2>
+        <label class="row">
           <span>
-            <strong>Keyboard shortcuts</strong>
-            <small>When enabled: S saves current item, A toggles Select mode. Ignored while typing.</small>
-          </span>
-          <input id="enableKeyboardShortcuts" type="checkbox">
-        </label>
-
-        <label class="setting-row">
-          <span>
-            <strong>Instagram page menu</strong>
-            <small>Show Piko’s compact bottom menu in the Instagram feed.</small>
+            <strong>Menu in the Instagram feed</strong>
+            <span class="muted">Profiles, Explore and stories always have it.</span>
           </span>
           <input id="showFeedButton" type="checkbox">
         </label>
-
-        <div class="setting-row" aria-labelledby="selectedFolderLabel">
+        <label class="row">
           <span>
-            <strong id="selectedFolderLabel">Download folder</strong>
-            <small id="selectedFolder">Browser downloads</small>
+            <strong>Keyboard shortcuts</strong>
+            <span class="muted">S saves what’s open, A starts Select mode. Ignored while you type.</span>
           </span>
-        </div>
+          <input id="enableKeyboardShortcuts" type="checkbox">
+        </label>
+        <label class="row">
+          <span>
+            <strong>Quality notices</strong>
+            <span class="muted">Say so when only the version shown on the page could be saved.</span>
+          </span>
+          <input id="showReliabilityToasts" type="checkbox">
+        </label>
       </section>
-
-      <footer class="options__footer">
-        <p>Primary actions stay on Instagram and YouTube.</p>
-        <p id="status" class="status" aria-live="polite">Ready</p>
-      </footer>
     </main>
     <script src="src/shared/messages.js"></script>
     <script src="src/shared/settingsStore.js"></script>
+    <script src="src/shared/filename.js"></script>
     <script src="src/options/options.js"></script>
   </body>
 </html>

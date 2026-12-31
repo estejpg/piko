@@ -12,8 +12,9 @@
     let bound = false;
 
     function onKeyDown(event) {
-      if (!enabled || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
-      if (isEditableTarget(event.target)) return;
+      if (!enabled || event.repeat || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+      // The real target, even when the field is inside a web component.
+      if (isEditableTarget(event.composedPath()[0])) return;
 
       const key = String(event.key || "").toLowerCase();
       if (key === "s") {

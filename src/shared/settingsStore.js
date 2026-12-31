@@ -1,67 +1,59 @@
 (function () {
   function defaults() {
-    return {
-      ...(window.IG_BULK_DEFAULT_SETTINGS || {
-        filenamePattern: "{username}_{takenAt}_{id}",
-        filenamePreset: "default",
-        showFeedButton: true,
-        lastUiMode: "idle",
-        selectedFolderName: "",
-        showReliabilityToasts: true,
-        enableKeyboardShortcuts: false
-      })
-    };
+    const base = globalThis.IG_BULK_DEFAULT_SETTINGS;
+    return { ...base, folders: { ...base.folders } };
   }
 
   function normalize(nextSettings) {
-    const merged = {
-      ...defaults(),
-      ...(nextSettings || {})
+    const base = defaults();
+    const input = nextSettings || {};
+    const folders = input.folders || {};
+    return {
+      filenamePattern: String(input.filenamePattern || "").trim() || base.filenamePattern,
+      filenamePreset: String(input.filenamePreset || (input.filenamePattern ? "custom" : base.filenamePreset)),
+      folders: {
+        instagram: String(folders.instagram || ""),
+        youtube: String(folders.youtube || "")
+      },
+      showFeedButton: input.showFeedButton === undefined ? base.showFeedButton : Boolean(input.showFeedButton),
+      showReliabilityToasts: input.showReliabilityToasts !== false,
+      enableKeyboardShortcuts: Boolean(input.enableKeyboardShortcuts)
     };
-    merged.showFeedButton = Boolean(merged.showFeedButton);
-    merged.showReliabilityToasts = merged.showReliabilityToasts !== false;
-    merged.enableKeyboardShortcuts = Boolean(merged.enableKeyboardShortcuts);
-    merged.filenamePattern = String(merged.filenamePattern || defaults().filenamePattern).trim() || defaults().filenamePattern;
-    merged.filenamePreset = String(merged.filenamePreset || "custom");
-    merged.selectedFolderName = String(merged.selectedFolderName || "");
-    merged.lastUiMode = String(merged.lastUiMode || "idle");
-    return merged;
   }
 
-  function storageGet(keys) {
-    return new Promise((resolve) => {
-      chrome.storage.local.get(keys, resolve);
-    });
-  }
-
-  function storageSet(value) {
-    return new Promise((resolve) => {
-      chrome.storage.local.set(value, resolve);
+  function call(method, value) {
+    return new Promise((resolve, reject) => {
+      chrome.storage.local[method](value, (result) => {
+        const error = chrome.runtime && chrome.runtime.lastError;
+        if (error) reject(new Error(error.message));
+        else resolve(result);
+      });
     });
   }
 
   async function load() {
     try {
-      if (chrome.runtime && chrome.runtime.sendMessage) {
-        const response = await chrome.runtime.sendMessage({ type: "IG_BULK_GET_SETTINGS" });
-        return normalize(response && response.settings);
-      }
+      const data = await call("get", ["settings"]);
+      return normalize(data && data.settings);
     } catch (error) {
-      // Fall through to direct storage read for pages where runtime messaging is unavailable.
+      return defaults();
     }
-
-    const data = await storageGet(["settings"]);
-    return normalize(data.settings);
   }
 
-  async function patch(patchValue) {
-    const data = await storageGet(["settings"]);
-    const settings = normalize({
-      ...(data.settings || {}),
-      ...(patchValue || {})
+  // Patches run one at a time so two quick changes cannot overwrite each other.
+  let queue = Promise.resolve();
+
+  function patch(patchValue) {
+    const run = queue.then(async () => {
+      const current = await load();
+      const next = { ...current, ...(patchValue || {}) };
+      if (patchValue && patchValue.folders) next.folders = { ...current.folders, ...patchValue.folders };
+      const settings = normalize(next);
+      await call("set", { settings });
+      return settings;
     });
-    await storageSet({ settings });
-    return settings;
+    queue = run.catch(() => {});
+    return run;
   }
 
   function subscribe(callback) {
@@ -75,11 +67,5 @@
     };
   }
 
-  window.IgBulkSettingsStore = {
-    defaults,
-    load,
-    normalize,
-    patch,
-    subscribe
-  };
+  globalThis.IgBulkSettingsStore = { defaults, load, normalize, patch, subscribe };
 })();

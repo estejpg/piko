@@ -1,111 +1,119 @@
 (function () {
+  const ICONS = { success: "done", warning: "alert", error: "alert", progress: "spinner", neutral: "" };
+  const MAX_TOASTS = 3;
   let nextToastId = 1;
-
-  function normalizeToast(input) {
-    if (typeof input === "string") {
-      return { title: input, tone: "neutral" };
-    }
-    return { ...(input || {}) };
-  }
-
-  function createToastElement(toast) {
-    const element = document.createElement("div");
-    element.className = `ig-bulk-toast ig-bulk-toast--${toast.tone || "neutral"}`;
-    element.setAttribute("role", "status");
-    element.setAttribute("aria-live", "polite");
-    element.innerHTML = [
-      '<div class="ig-bulk-toast__icon"></div>',
-      '<div class="ig-bulk-toast__body">',
-      '  <div class="ig-bulk-toast__title"></div>',
-      '  <div class="ig-bulk-toast__detail"></div>',
-      '  <div class="ig-bulk-toast__progress" hidden><span></span></div>',
-      '</div>'
-    ].join("");
-    renderToast(element, toast);
-    requestAnimationFrame(() => element.classList.add("is-visible"));
-    return element;
-  }
-
-  function renderToast(element, toast) {
-    const tone = toast.tone || "neutral";
-    const visibleClass = element.classList.contains("is-visible") ? " is-visible" : "";
-    element.className = `ig-bulk-toast ig-bulk-toast--${tone}${visibleClass}`;
-
-    const iconName =
-      tone === "success"
-        ? "check"
-        : tone === "error" || tone === "warning" || tone === "health"
-          ? "clear"
-          : tone === "progress"
-            ? "spinner"
-            : "download";
-    const icon = element.querySelector(".ig-bulk-toast__icon");
-    const title = element.querySelector(".ig-bulk-toast__title");
-    const detail = element.querySelector(".ig-bulk-toast__detail");
-    const progress = element.querySelector(".ig-bulk-toast__progress");
-    const progressBar = progress && progress.querySelector("span");
-
-    if (icon) icon.innerHTML = window.IgBulkIcons.icon(iconName, tone === "progress" ? "is-spinning" : "");
-    if (title) title.textContent = toast.title || "";
-    if (detail) {
-      detail.textContent = toast.detail || "";
-      detail.hidden = !toast.detail;
-    }
-
-    const progressValue = typeof toast.progress === "number" ? Math.max(0, Math.min(100, toast.progress)) : null;
-    if (progress && progressBar) {
-      progress.hidden = progressValue === null;
-      if (progressValue !== null) progressBar.style.transform = `scaleX(${progressValue / 100})`;
-    }
-  }
 
   function createToastHost() {
     const root = document.createElement("div");
     root.className = "ig-bulk-toast-host";
-    document.body.appendChild(root);
+    // Announces titles only, so progress ticks are not read out one by one.
+    const announcer = document.createElement("div");
+    announcer.className = "ig-bulk-sr-only";
+    announcer.setAttribute("role", "status");
+    root.appendChild(announcer);
 
     const toasts = new Map();
 
-    function scheduleDismiss(id, timeoutMs) {
-      if (timeoutMs === 0) return;
-      const toast = toasts.get(id);
-      if (!toast) return;
+    // A fullscreen element hides everything outside it, so follow it in.
+    function mount() {
+      const fullscreen = document.fullscreenElement;
+      const parent = fullscreen && !fullscreen.contains(document.body) ? fullscreen : document.body;
+      if (root.parentElement !== parent) parent.appendChild(root);
+    }
+    mount();
+    document.addEventListener("fullscreenchange", mount);
+
+    function schedule(toast) {
       clearTimeout(toast.timer);
-      toast.timer = setTimeout(() => dismiss(id), timeoutMs || 4200);
+      const { timeoutMs, tone, action } = toast.data;
+      if (timeoutMs === 0 || toast.held) return;
+      const natural = action || tone === "error" || tone === "warning" ? 7000 : 3600;
+      toast.timer = setTimeout(() => dismiss(toast.id), timeoutMs || natural);
+    }
+
+    function render(toast) {
+      const { element, data } = toast;
+      const tone = data.tone || "neutral";
+      element.dataset.tone = tone;
+      const [icon, title, detail, action, bar] = toast.parts;
+
+      if (toast.tone !== tone) {
+        toast.tone = tone;
+        icon.innerHTML = ICONS[tone] ? window.IgBulkIcons.icon(ICONS[tone], tone === "progress" ? "is-spinning" : "") : "";
+        icon.hidden = !ICONS[tone];
+      }
+      if (title.textContent !== data.title) {
+        title.textContent = data.title || "";
+        announcer.textContent = `${data.title || ""}. ${tone === "progress" ? "" : data.detail || ""}`;
+      }
+      detail.textContent = data.detail || "";
+      detail.hidden = !data.detail;
+      action.hidden = !data.action;
+      if (data.action) action.textContent = data.action.label;
+      const hasProgress = typeof data.progress === "number";
+      bar.hidden = !hasProgress;
+      if (hasProgress) bar.firstChild.style.transform = `scaleX(${Math.max(0.02, Math.min(1, data.progress))})`;
     }
 
     function show(input) {
-      const toast = { tone: "neutral", ...normalizeToast(input) };
-      const id = toast.id || `toast-${nextToastId++}`;
-      if (toasts.has(id)) {
-        update(id, toast);
-        return id;
-      }
+      const data = { tone: "neutral", ...(typeof input === "string" ? { title: input } : input) };
+      const id = data.id || `toast-${nextToastId++}`;
+      if (toasts.has(id)) return update(id, data);
 
-      const element = createToastElement(toast);
+      const element = document.createElement("div");
+      element.className = "ig-bulk-toast";
+      element.innerHTML =
+        '<span class="ig-bulk-toast__icon"></span><div class="ig-bulk-toast__body"><div class="ig-bulk-toast__title"></div><div class="ig-bulk-toast__detail"></div></div><button type="button" class="ig-bulk-toast__action"></button><div class="ig-bulk-toast__progress"><span></span></div>';
+      const parts = ["icon", "title", "detail", "action", "progress"].map((name) => element.querySelector(`.ig-bulk-toast__${name}`));
+      const toast = { id, element, parts, data, timer: null, held: false };
+      toasts.set(id, toast);
+
+      parts[3].addEventListener("click", (event) => {
+        event.stopPropagation();
+        const { action } = toast.data;
+        if (!action) return;
+        if (toast.data.tone !== "progress") dismiss(id);
+        action.run();
+      });
+      const hold = (held) => () => {
+        toast.held = held;
+        schedule(toast);
+      };
+      element.addEventListener("pointerenter", hold(true));
+      element.addEventListener("pointerleave", hold(false));
+      element.addEventListener("focusin", hold(true));
+      element.addEventListener("focusout", hold(false));
+
+      mount();
+      render(toast);
       root.appendChild(element);
-      toasts.set(id, { element, data: toast, timer: null });
-      scheduleDismiss(id, toast.timeoutMs);
+      // Flush the hidden state so the toast eases in from it.
+      void element.offsetWidth;
+      element.classList.add("is-visible");
+      schedule(toast);
+
+      const idle = [...toasts.values()].filter((entry) => entry.data.tone !== "progress");
+      if (toasts.size > MAX_TOASTS && idle.length > 1) dismiss(idle[0].id);
       return id;
     }
 
     function update(id, input) {
-      const existing = toasts.get(id);
-      if (!existing) return show({ id, ...normalizeToast(input) });
-      existing.data = { ...existing.data, ...normalizeToast(input) };
-      renderToast(existing.element, existing.data);
-      scheduleDismiss(id, existing.data.timeoutMs);
+      const toast = toasts.get(id);
+      if (!toast) return show({ id, ...input });
+      toast.data = { ...toast.data, ...input };
+      render(toast);
+      schedule(toast);
       return id;
     }
 
     function dismiss(id) {
-      const existing = toasts.get(id);
-      if (!existing) return;
-      clearTimeout(existing.timer);
-      existing.element.classList.remove("is-visible");
-      existing.element.classList.add("is-leaving");
-      setTimeout(() => existing.element.remove(), 180);
+      const toast = toasts.get(id);
+      if (!toast) return;
+      clearTimeout(toast.timer);
       toasts.delete(id);
+      toast.element.classList.remove("is-visible");
+      toast.element.inert = true;
+      setTimeout(() => toast.element.remove(), 160);
     }
 
     return { dismiss, show, update };

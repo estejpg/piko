@@ -2,176 +2,154 @@
   const HISTORY_KEY = "downloadHistory";
   const LAST_BATCH_KEY = "lastDownloadBatch";
   const MAX_ENTRIES = 40;
+  const SITE_NAMES = { instagram: "Instagram", youtube: "YouTube" };
 
   function storageGet(keys) {
     return new Promise((resolve) => {
-      if (!globalThis.chrome || !chrome.storage || !chrome.storage.local) {
-        resolve({});
-        return;
-      }
-      chrome.storage.local.get(keys, resolve);
+      if (!globalThis.chrome || !chrome.storage || !chrome.storage.local) resolve({});
+      else chrome.storage.local.get(keys, (data) => resolve(data || {}));
     });
   }
 
   function storageSet(value) {
     return new Promise((resolve) => {
-      if (!globalThis.chrome || !chrome.storage || !chrome.storage.local) {
-        resolve();
-        return;
-      }
-      chrome.storage.local.set(value, resolve);
+      if (!globalThis.chrome || !chrome.storage || !chrome.storage.local) resolve();
+      else chrome.storage.local.set(value, resolve);
     });
   }
 
+  // Every read-then-write goes through one queue, shared with other tabs on the same site.
+  let queue = Promise.resolve();
+  function exclusive(task) {
+    const locks = globalThis.navigator && navigator.locks;
+    const run = queue.then(() => (locks ? locks.request("piko-history", task) : task()));
+    queue = run.catch(() => {});
+    return run;
+  }
+
   function normalizeEntry(entry) {
+    const value = entry || {};
     return {
-      id: String((entry && entry.id) || `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`),
-      filename: String((entry && entry.filename) || "file"),
-      directoryName: String((entry && entry.directoryName) || ""),
-      source: String((entry && entry.source) || "piko"),
-      mediaType: String((entry && entry.mediaType) || "media"),
-      savedAt: Number((entry && entry.savedAt) || Date.now()),
-      canUndo: Boolean(entry && entry.canUndo && entry.directoryName)
+      id: String(value.id || `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`),
+      filename: String(value.filename || "file"),
+      directoryName: String(value.directoryName || ""),
+      source: String(value.source || "piko"),
+      mediaType: String(value.mediaType || "media"),
+      savedAt: Number(value.savedAt || Date.now()),
+      size: Number(value.size || 0),
+      canUndo: Boolean(value.canUndo && value.directoryName)
     };
   }
 
   async function list() {
     const data = await storageGet([HISTORY_KEY]);
-    const entries = Array.isArray(data[HISTORY_KEY]) ? data[HISTORY_KEY] : [];
-    return entries.map(normalizeEntry);
+    return (Array.isArray(data[HISTORY_KEY]) ? data[HISTORY_KEY] : []).map(normalizeEntry);
   }
 
   async function getLastBatch() {
     const data = await storageGet([LAST_BATCH_KEY]);
     const batch = data[LAST_BATCH_KEY];
     if (!batch || !Array.isArray(batch.entries) || !batch.entries.length) return null;
+    const entries = batch.entries.map(normalizeEntry);
     return {
       id: String(batch.id || ""),
       savedAt: Number(batch.savedAt || Date.now()),
       directoryName: String(batch.directoryName || ""),
-      entries: batch.entries.map(normalizeEntry)
+      source: String(batch.source || entries[0].source || ""),
+      entries
     };
   }
 
-  async function record(entries, meta) {
-    const normalized = (Array.isArray(entries) ? entries : [entries])
-      .filter(Boolean)
-      .map((entry) =>
-        normalizeEntry({
-          ...entry,
-          savedAt: (meta && meta.savedAt) || Date.now(),
-          directoryName: entry.directoryName || (meta && meta.directoryName) || "",
-          source: entry.source || (meta && meta.source) || "piko",
-          canUndo: Boolean((entry.directoryName || (meta && meta.directoryName)) && entry.filename)
-        })
-      );
-    if (!normalized.length) return null;
+  function record(entries, meta) {
+    const info = meta || {};
+    const savedAt = info.savedAt || Date.now();
+    const normalized = (Array.isArray(entries) ? entries : [entries]).filter(Boolean).map((entry) => {
+      const directoryName = entry.directoryName || info.directoryName || "";
+      return normalizeEntry({
+        ...entry,
+        savedAt,
+        directoryName,
+        source: entry.source || info.source,
+        canUndo: Boolean(directoryName && entry.filename)
+      });
+    });
+    if (!normalized.length) return Promise.resolve(null);
 
-    const existing = await list();
-    const nextHistory = [...normalized, ...existing].slice(0, MAX_ENTRIES);
     const batch = {
-      id: `batch-${Date.now()}`,
-      savedAt: normalized[0].savedAt,
-      directoryName: (meta && meta.directoryName) || normalized[0].directoryName || "",
+      id: `batch-${savedAt}-${Math.random().toString(36).slice(2, 8)}`,
+      savedAt,
+      directoryName: info.directoryName || normalized[0].directoryName,
+      source: info.source || normalized[0].source,
       entries: normalized
     };
-    await storageSet({
-      [HISTORY_KEY]: nextHistory,
-      [LAST_BATCH_KEY]: batch
-    });
-    return batch;
-  }
-
-  async function clear() {
-    await storageSet({
-      [HISTORY_KEY]: [],
-      [LAST_BATCH_KEY]: null
+    return exclusive(async () => {
+      const history = [...normalized, ...(await list())].slice(0, MAX_ENTRIES);
+      await storageSet({ [HISTORY_KEY]: history, [LAST_BATCH_KEY]: batch });
+      return batch;
     });
   }
 
-  async function undoLastBatch() {
-    const batch = await getLastBatch();
-    if (!batch) {
-      return { ok: false, removed: 0, reason: "No recent download batch to undo." };
-    }
+  function clear() {
+    return exclusive(() => storageSet({ [HISTORY_KEY]: [], [LAST_BATCH_KEY]: null }));
+  }
 
-    const undoable = batch.entries.filter((entry) => entry.canUndo && entry.filename);
-    if (!undoable.length) {
-      return {
-        ok: false,
-        removed: 0,
-        reason: "The last batch was saved with the browser download UI and cannot be undone from Piko."
-      };
-    }
+  function refuse(reason) {
+    return { ok: false, removed: 0, failed: 0, reason };
+  }
 
-    const downloader = window.IgBulkDownloader;
-    if (!downloader || !downloader.getStoredDirectoryHandle) {
-      return { ok: false, removed: 0, reason: "Folder access is unavailable in this context." };
-    }
+  // Removes only files Piko wrote, only from the folder it wrote them to, and only if they
+  // have not changed since. Anything it could not remove stays in the batch for another try.
+  function undoLastBatch(options) {
+    const { site, batchId } = options || {};
+    return exclusive(async () => {
+      const batch = await getLastBatch();
+      if (!batch) return refuse("There is nothing to undo.");
+      if (batchId && batch.id !== batchId) return refuse("Something newer was saved since. Undo it from the Piko popup.");
 
-    let directory = null;
-    try {
-      directory = await downloader.getStoredDirectoryHandle();
-      if (directory && directory.queryPermission) {
-        const permission = await directory.queryPermission({ mode: "readwrite" });
-        if (permission !== "granted" && directory.requestPermission) {
-          const next = await directory.requestPermission({ mode: "readwrite" });
-          if (next !== "granted") directory = null;
+      const undoable = batch.entries.filter((entry) => entry.canUndo);
+      if (!undoable.length) {
+        return refuse("These files went to your browser’s Downloads folder, so Piko can’t remove them.");
+      }
+      if (site && SITE_NAMES[batch.source] && batch.source !== site) {
+        return refuse(`The last save was on ${SITE_NAMES[batch.source]}. Open a tab there to undo it.`);
+      }
+
+      const downloader = globalThis.IgBulkDownloader;
+      const directory = downloader && (await downloader.openStoredFolder({ request: true }));
+      if (!directory) return refuse("Piko no longer has access to the folder.");
+      if (batch.directoryName && directory.name !== batch.directoryName) {
+        return refuse(`Those files are in “${batch.directoryName}”, but Piko now saves to “${directory.name}”.`);
+      }
+
+      let removed = 0;
+      const kept = [];
+      for (const entry of undoable) {
+        try {
+          const file = await (await directory.getFileHandle(entry.filename)).getFile();
+          if (entry.size && file.size !== entry.size) {
+            kept.push(entry);
+            continue;
+          }
+          await directory.removeEntry(entry.filename);
+          removed += 1;
+        } catch (error) {
+          if (error.name !== "NotFoundError") kept.push(entry);
         }
       }
-    } catch (error) {
-      directory = null;
-    }
 
-    if (!directory || !directory.removeEntry) {
-      return {
-        ok: false,
-        removed: 0,
-        reason: "Could not access the saved folder to remove the last batch."
-      };
-    }
+      const keptIds = new Set(kept.map((entry) => entry.id));
+      const goneIds = new Set(undoable.filter((entry) => !keptIds.has(entry.id)).map((entry) => entry.id));
+      await storageSet({
+        [HISTORY_KEY]: (await list()).filter((entry) => !goneIds.has(entry.id)),
+        [LAST_BATCH_KEY]: kept.length ? { ...batch, entries: kept } : null
+      });
 
-    let removed = 0;
-    const failures = [];
-    for (const entry of undoable) {
-      try {
-        await directory.removeEntry(entry.filename);
-        removed += 1;
-      } catch (error) {
-        failures.push(entry.filename);
+      if (!removed) {
+        return { ...refuse(kept.length ? "The files couldn’t be removed." : "The files were already gone."), failed: kept.length };
       }
-    }
-
-    const history = await list();
-    const undoIds = new Set(batch.entries.map((entry) => entry.id));
-    await storageSet({
-      [HISTORY_KEY]: history.filter((entry) => !undoIds.has(entry.id)),
-      [LAST_BATCH_KEY]: null
+      return { ok: true, removed, failed: kept.length, directoryName: directory.name };
     });
-
-    if (!removed) {
-      return {
-        ok: false,
-        removed: 0,
-        reason: failures.length
-          ? "Could not delete the last batch files from the folder."
-          : "Nothing was removed."
-      };
-    }
-
-    return {
-      ok: true,
-      removed,
-      failed: failures.length,
-      directoryName: batch.directoryName || directory.name || ""
-    };
   }
 
-  window.IgBulkDownloadHistory = {
-    clear,
-    getLastBatch,
-    list,
-    record,
-    undoLastBatch
-  };
+  globalThis.IgBulkDownloadHistory = { clear, getLastBatch, list, record, undoLastBatch };
 })();
