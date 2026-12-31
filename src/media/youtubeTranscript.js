@@ -1,946 +1,296 @@
 (function () {
+  // Reads the transcript YouTube itself shows: open the panel, read every line, then put
+  // the page back as it was. YouTube's caption files are a second choice, because it now
+  // usually answers requests for them with an empty file.
+  const ROWS = "transcript-segment-view-model, ytd-transcript-segment-renderer";
+  const PANEL = "ytd-engagement-panel-section-list-renderer";
+  const SECTION_BUTTON = "ytd-video-description-transcript-section-renderer button";
+  const OPEN_TIMEOUT_MS = 6000;
+  const ROWS_TIMEOUT_MS = 20000;
+  const SCROLL_TIMEOUT_MS = 90000;
   const FETCH_TIMEOUT_MS = 12000;
-  const PANEL_WAIT_MS = 15000;
-  const PANEL_SCROLL_MS = 9000;
   const TIMESTAMP_RE = /^\d{1,2}:\d{2}(?::\d{2})?(?:\.\d+)?$/;
   const INLINE_TIMESTAMP_RE = /^(\d{1,2}:\d{2}(?::\d{2})?(?:\.\d+)?)\s+([\s\S]+)$/;
-  const TRANSCRIPT_ROW_SELECTOR = [
-    "ytd-transcript-segment-renderer",
-    "transcript-segment-view-model",
-    "[class*='transcript-segment']"
-  ].join(", ");
 
-  function log(message, detail) {
-    if (detail === undefined) console.log(`[Piko transcript] ${message}`);
-    else console.log(`[Piko transcript] ${message}`, detail);
-  }
-
-  function warn(message, detail) {
-    if (detail === undefined) console.warn(`[Piko transcript] ${message}`);
-    else console.warn(`[Piko transcript] ${message}`, detail);
-  }
-
-  function sleep(ms) {
-    return new Promise((resolve) => setTimeout(resolve, ms));
+  function problem(title, message) {
+    return Object.assign(new Error(message), { code: "TRANSCRIPT", title });
   }
 
   function normalizeLine(text) {
-    return String(text || "")
-      .replace(/\s+/g, " ")
-      .trim();
-  }
-
-  function decodeHtmlEntities(text) {
-    const textarea = document.createElement("textarea");
-    textarea.innerHTML = String(text || "");
-    return textarea.value;
+    return String(text || "").replace(/\s+/g, " ").trim();
   }
 
   function parseTimestampToSeconds(timestamp) {
-    const value = String(timestamp || "").trim();
-    if (!value) return null;
-    const parts = value.split(":");
-    if (parts.length < 2 || parts.length > 3) return null;
-
-    const [hoursRaw, minutesRaw, secondsRaw] = parts.length === 3 ? parts : ["0", parts[0], parts[1]];
-    const secondsParts = secondsRaw.split(".");
-    const hours = Number(hoursRaw);
-    const minutes = Number(minutesRaw);
-    const seconds = Number(secondsParts[0]);
-    const millis = Number((secondsParts[1] || "0").padEnd(3, "0").slice(0, 3));
-
-    if (![hours, minutes, seconds, millis].every((part) => Number.isFinite(part))) return null;
-    return hours * 3600 + minutes * 60 + seconds + millis / 1000;
+    if (!TIMESTAMP_RE.test(String(timestamp || "").trim())) return null;
+    return String(timestamp).trim().split(":").reduce((total, part) => total * 60 + Number(part), 0);
   }
 
   function formatTimestamp(seconds) {
-    if (!Number.isFinite(seconds)) return "";
-    const totalSeconds = Math.max(0, Math.floor(seconds));
-    const hours = Math.floor(totalSeconds / 3600);
-    const minutes = Math.floor((totalSeconds % 3600) / 60);
-    const secs = totalSeconds % 60;
-    const mm = String(minutes).padStart(2, "0");
-    const ss = String(secs).padStart(2, "0");
-    return hours ? `${hours}:${mm}:${ss}` : `${minutes}:${ss}`;
+    const total = Math.max(0, Math.floor(seconds));
+    const pad = (value) => String(value).padStart(2, "0");
+    const hours = Math.floor(total / 3600);
+    const minutes = Math.floor((total % 3600) / 60);
+    return hours ? `${hours}:${pad(minutes)}:${pad(total % 60)}` : `${minutes}:${pad(total % 60)}`;
   }
 
-  function* deepElementIterator(root) {
-    const stack = [root || document.documentElement];
-
-    while (stack.length) {
-      const node = stack.pop();
-      if (!node) continue;
-
-      const isElement = node.nodeType === Node.ELEMENT_NODE;
-      const canContainElements =
-        isElement || node.nodeType === Node.DOCUMENT_NODE || node.nodeType === Node.DOCUMENT_FRAGMENT_NODE;
-
-      if (canContainElements) {
-        if (node.shadowRoot) stack.push(node.shadowRoot);
-        const children = node.children ? Array.from(node.children) : [];
-        for (let index = children.length - 1; index >= 0; index -= 1) stack.push(children[index]);
-      }
-
-      if (isElement) yield node;
-    }
-  }
-
-  function deepQueryAll(root, predicate) {
-    const matches = [];
-    for (const element of deepElementIterator(root || document)) {
-      try {
-        if (predicate(element)) matches.push(element);
-      } catch (error) {
-        // Ignore detached or partially upgraded YouTube elements while scanning.
-      }
-    }
-    return matches;
-  }
-
-  function queryDeep(selector, root) {
-    try {
-      const direct = (root || document).querySelector && (root || document).querySelector(selector);
-      if (direct) return direct;
-    } catch (error) {
-      // Continue into shadow roots.
-    }
-
-    return deepQueryAll(root || document, (element) => element.matches && element.matches(selector))[0] || null;
-  }
-
-  function visibleEnough(element) {
-    if (!element || !element.isConnected) return false;
-    const style = window.getComputedStyle ? window.getComputedStyle(element) : null;
-    if (style && (style.display === "none" || style.visibility === "hidden")) return false;
-    const rect = element.getBoundingClientRect ? element.getBoundingClientRect() : null;
-    return !rect || rect.width > 0 || rect.height > 0;
-  }
-
-  function clickElement(element) {
-    if (!element) return false;
-    const target = element.closest && element.closest("button, tp-yt-paper-button, ytd-menu-service-item-renderer, tp-yt-paper-item, a");
-    const clickable = target || element;
-    if (clickable.disabled || clickable.getAttribute("aria-disabled") === "true") return false;
-    if (!visibleEnough(clickable)) return false;
-    clickable.click();
-    return true;
-  }
-
-  function isPikoElement(element) {
-    return Boolean(element && element.closest && element.closest("#ig-bulk-youtube-control, .ig-bulk-youtube-control"));
-  }
-
-  function transcriptKeywordText(element) {
-    const text = [
-      element && element.getAttribute && element.getAttribute("aria-label"),
-      element && element.getAttribute && element.getAttribute("title"),
-      element && element.textContent,
-      element && element.outerHTML
-    ]
-      .filter(Boolean)
-      .join(" ")
-      .toLowerCase();
-
-    return (
-      text.includes("show transcript") ||
-      text.includes("transcript") ||
-      text.includes("transkript") ||
-      text.includes("transcripción") ||
-      text.includes("bản ghi") ||
-      text.includes("phụ đề") ||
-      text.includes("字幕") ||
-      text.includes("searchable-transcript") ||
-      text.includes("gettranscriptendpoint") ||
-      text.includes("engagement-panel-searchable-transcript")
-    );
-  }
-
-  function parseTranscriptJson(jsonText) {
-    let data = null;
-    try {
-      data = JSON.parse(jsonText);
-    } catch (error) {
-      return "";
-    }
-
-    if (!data || !Array.isArray(data.events)) return "";
-
-    const lines = [];
-    data.events.forEach((event) => {
-      if (!Array.isArray(event.segs)) return;
-      const line = normalizeLine(event.segs.map((segment) => segment && segment.utf8 ? segment.utf8 : "").join(""));
-      if (!line) return;
-      const timestamp = Number.isFinite(Number(event.tStartMs)) ? formatTimestamp(Number(event.tStartMs) / 1000) : "";
-      lines.push(timestamp ? `[${timestamp}] ${line}` : line);
-    });
-
-    return lines.join("\n");
-  }
-
-  function parseTranscriptXml(xmlText) {
-    const parser = new DOMParser();
-    const doc = parser.parseFromString(xmlText, "text/xml");
-    const textNodes = doc.querySelectorAll("text, p");
-
-    if (!textNodes.length) return "";
-
-    const lines = [];
-    textNodes.forEach((node) => {
-      const line = normalizeLine(node.textContent);
-      if (!line) return;
-      const start = Number(node.getAttribute("start") || node.getAttribute("t"));
-      const timestamp = Number.isFinite(start) ? formatTimestamp(node.hasAttribute("t") ? start / 1000 : start) : "";
-      lines.push(timestamp ? `[${timestamp}] ${line}` : line);
-    });
-
-    return lines.join("\n");
-  }
-
-  function parseTranscriptVtt(vttText) {
-    const body = String(vttText || "");
-    if (!/^\s*WEBVTT\b/i.test(body) && !body.includes("-->")) return "";
-
-    const lines = [];
-    body
-      .split(/\r?\n/)
-      .forEach((line) => {
-        const value = normalizeLine(line);
-        if (!value || value === "WEBVTT" || value.includes("-->") || /^\d+$/.test(value)) return;
-        lines.push(decodeHtmlEntities(value.replace(/<[^>]*>/g, "")));
-      });
-    return lines.join("\n");
-  }
-
-  function parseTranscriptText(body) {
-    return parseTranscriptJson(body) || parseTranscriptXml(body) || parseTranscriptVtt(body);
-  }
-
-  function segmentFromParts(timestamp, text, fallbackOrder) {
-    let normalizedText = normalizeLine(text);
-    let normalizedTimestamp = normalizeLine(timestamp);
-
-    if (!normalizedTimestamp) {
-      const inline = normalizedText.match(INLINE_TIMESTAMP_RE);
-      if (inline) {
-        normalizedTimestamp = inline[1];
-        normalizedText = normalizeLine(inline[2]);
-      }
-    }
-
-    if (!normalizedText || TIMESTAMP_RE.test(normalizedText)) return null;
-
-    const start = parseTimestampToSeconds(normalizedTimestamp);
-    return {
-      start,
-      timestamp: start == null ? "" : normalizedTimestamp,
-      text: normalizedText,
-      order: fallbackOrder
-    };
-  }
-
-  function textWithoutTimestamp(text, timestamp) {
-    let value = normalizeLine(text);
-    if (timestamp) value = normalizeLine(value.replace(new RegExp(`^${timestamp.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*`), ""));
-    const inline = value.match(INLINE_TIMESTAMP_RE);
-    if (inline) return normalizeLine(inline[2]);
-    return value;
-  }
+  // --- Reading rows ------------------------------------------------------------------
 
   function timestampFromRow(row) {
-    if (!row) return "";
-
-    const selector =
-      ".segment-timestamp, [class*='segment-timestamp'], [class*='timestamp'], [class*='TranscriptSegment'][class*='Timestamp'], yt-formatted-string.segment-timestamp";
-    const timestampElement = row.querySelector && row.querySelector(selector);
-    const timestampText = normalizeLine(timestampElement && timestampElement.textContent);
-    if (TIMESTAMP_RE.test(timestampText)) return timestampText;
-
-    const deepTimestampElement = deepQueryAll(row, (element) => TIMESTAMP_RE.test(normalizeLine(element.textContent)))[0];
-    const deepTimestamp = normalizeLine(deepTimestampElement && deepTimestampElement.textContent);
-    if (TIMESTAMP_RE.test(deepTimestamp)) return deepTimestamp;
-
+    const element = row.querySelector(
+      "[class*='TranscriptSegment'][class*='Timestamp']:not([class*='A11y']), .segment-timestamp, [class*='timestamp']"
+    );
+    const text = normalizeLine(element && element.textContent);
+    if (TIMESTAMP_RE.test(text)) return text;
     const inline = normalizeLine(row.textContent).match(INLINE_TIMESTAMP_RE);
     return inline ? inline[1] : "";
   }
 
   function segmentTextFromRow(row, timestamp) {
-    if (!row) return "";
-
-    const textElement =
-      (row.querySelector &&
-        row.querySelector(
-          ".ytwTranscriptSegmentViewModelText, .ytAttributedStringHost[role='text'], .segment-text, [class*='segment-text'], .yt-core-attributed-string, yt-formatted-string:not(.segment-timestamp)"
-        )) ||
-      null;
-
-    const text = textElement ? textElement.textContent : row.textContent;
-    return textWithoutTimestamp(text, timestamp);
-  }
-
-  function dedupeSegments(segments) {
-    const deduped = [];
-    const seen = new Set();
-
-    segments.forEach((segment, index) => {
-      if (!segment || !segment.text) return;
-      const key = `${segment.timestamp || ""}|${segment.text}`;
-      if (seen.has(key)) return;
-      seen.add(key);
-      deduped.push({ ...segment, order: segment.order == null ? index : segment.order });
-    });
-
-    return deduped.sort((a, b) => {
-      if (a.start != null && b.start != null && a.start !== b.start) return a.start - b.start;
-      return a.order - b.order;
-    });
-  }
-
-  function segmentsToText(segments) {
-    const deduped = dedupeSegments(segments);
-    return deduped
-      .map((segment) => {
-        const timestamp = segment.timestamp || (segment.start == null ? "" : formatTimestamp(segment.start));
-        return timestamp ? `[${timestamp}] ${segment.text}` : segment.text;
-      })
-      .join("\n");
-  }
-
-  function segmentsHaveText(segments) {
-    return Array.isArray(segments) && segments.some((segment) => segment && segment.text && !TIMESTAMP_RE.test(segment.text));
-  }
-
-  function isTranscriptPanelElement(element) {
-    if (!element) return false;
-
-    const tag = (element.tagName || "").toLowerCase();
-    const targetId = normalizeLine(element.getAttribute && element.getAttribute("target-id")).toLowerCase();
-    if (targetId.includes("transcript")) return true;
-    if (
-      tag === "ytd-transcript-search-panel-renderer" ||
-      tag === "ytd-transcript-renderer" ||
-      tag === "ytd-transcript-segment-list-renderer"
-    ) {
-      return true;
-    }
-
-    return Boolean(
-      tag === "ytd-engagement-panel-section-list-renderer" &&
-      element.querySelector &&
-      element.querySelector(TRANSCRIPT_ROW_SELECTOR)
-    );
-  }
-
-  function findTranscriptPanelRoot() {
-    const selectors = [
-      "ytd-transcript-search-panel-renderer",
-      'ytd-engagement-panel-section-list-renderer[target-id="engagement-panel-searchable-transcript"]',
-      "#engagement-panel-searchable-transcript",
-      "ytd-transcript-renderer",
-      "ytd-transcript-segment-list-renderer"
-    ];
-
-    for (const selector of selectors) {
-      const element = queryDeep(selector);
-      if (element && visibleEnough(element)) return element;
-    }
-
-    const byTranscriptTarget = deepQueryAll(document, isTranscriptPanelElement).find(visibleEnough);
-
-    return byTranscriptTarget || null;
-  }
-
-  function collectTranscriptPanelCandidates() {
-    const candidates = new Set();
-    const add = (element) => {
-      if (
-        element &&
-        element.nodeType === Node.ELEMENT_NODE &&
-        visibleEnough(element) &&
-        isTranscriptPanelElement(element)
-      ) {
-        candidates.add(element);
-      }
-    };
-
-    add(findTranscriptPanelRoot());
-
-    return Array.from(candidates);
-  }
-
-  function parsePlainTranscriptText(text) {
-    const lines = String(text || "")
-      .replace(/\r\n/g, "\n")
-      .split("\n")
-      .map(normalizeLine)
-      .filter(Boolean);
-    const segments = [];
-
-    for (let index = 0; index < lines.length; index += 1) {
-      const line = lines[index];
-      if (/^(transcript|show transcript)$/i.test(line)) continue;
-
-      const inline = line.match(INLINE_TIMESTAMP_RE);
-      if (inline) {
-        const segment = segmentFromParts(inline[1], inline[2], index);
-        if (segment) segments.push(segment);
-        continue;
-      }
-
-      if (TIMESTAMP_RE.test(line) && lines[index + 1] && !TIMESTAMP_RE.test(lines[index + 1])) {
-        const segment = segmentFromParts(line, lines[index + 1], index);
-        if (segment) segments.push(segment);
-        index += 1;
-      }
-    }
-
-    return dedupeSegments(segments);
-  }
-
-  function scrapeTranscriptRows(root) {
-    const scope = root || findTranscriptPanelRoot() || document;
-    const rowSelectors = [
-      "ytd-transcript-segment-renderer",
-      "transcript-segment-view-model",
-      "[class*='transcript-segment']"
-    ];
-    const rows = [];
-    const seen = new Set();
-
-    rowSelectors.forEach((selector) => {
-      deepQueryAll(scope, (element) => element.matches && element.matches(selector)).forEach((row) => {
-        if (seen.has(row)) return;
-        seen.add(row);
-        rows.push(row);
-      });
-    });
-
-    const segments = [];
-    rows.forEach((row, index) => {
-      const timestamp = timestampFromRow(row);
-      const text = segmentTextFromRow(row, timestamp);
-      const segment = segmentFromParts(timestamp, text, index);
-      if (segment) segments.push(segment);
-    });
-
-    return dedupeSegments(segments);
-  }
-
-  function scrapeTranscriptFromDom() {
-    let bestSegments = [];
-
-    for (const root of collectTranscriptPanelCandidates()) {
-      const rowSegments = scrapeTranscriptRows(root);
-      if (rowSegments.length) {
-        if (rowSegments.length > bestSegments.length) bestSegments = rowSegments;
-        continue;
-      }
-
-      const plainSegments = parsePlainTranscriptText(root.innerText || root.textContent || "");
-      if (plainSegments.length > bestSegments.length) bestSegments = plainSegments;
-    }
-
-    return bestSegments;
-  }
-
-  function getTranscriptScrollContainer() {
-    const root = findTranscriptPanelRoot();
-    if (!root) return null;
-
-    const selectors = [
-      "#segments-container",
-      "#body",
-      "#content",
-      "ytd-transcript-segment-list-renderer",
-      "ytd-transcript-search-panel-renderer #body",
-      "yt-section-list-renderer"
-    ];
-
-    for (const selector of selectors) {
-      const element = root.querySelector && root.querySelector(selector);
-      if (!element) continue;
-      const overflowY = window.getComputedStyle ? window.getComputedStyle(element).overflowY : "";
-      if (element.scrollHeight > element.clientHeight + 4 || /^(auto|scroll)$/.test(overflowY)) return element;
-    }
-
-    const scrollable = deepQueryAll(root, (element) => {
-      const overflowY = window.getComputedStyle ? window.getComputedStyle(element).overflowY : "";
-      return element.scrollHeight > element.clientHeight + 20 || /^(auto|scroll)$/.test(overflowY);
-    })[0];
-    return scrollable || root;
-  }
-
-  async function scrollTranscriptPanelToLoadAll(maxMs) {
-    const container = getTranscriptScrollContainer();
-    if (!container) {
-      warn("Transcript scroll container was not found");
-      return scrapeTranscriptFromDom();
-    }
-
-    log("Scrolling transcript panel to load all rows");
-    const started = Date.now();
-    let allSegments = dedupeSegments(scrapeTranscriptFromDom());
-    if (container.scrollHeight <= container.clientHeight + 4) {
-      log("Transcript rows are already fully loaded", { rows: allSegments.length });
-      return allSegments;
-    }
-    let stableRounds = 0;
-    let lastSignature = "";
-
-    container.scrollTop = 0;
-    container.dispatchEvent(new Event("scroll", { bubbles: true }));
-    await sleep(250);
-
-    while (Date.now() - started < maxMs && stableRounds < 5) {
-      const currentSegments = scrapeTranscriptFromDom();
-      allSegments = dedupeSegments(allSegments.concat(currentSegments));
-
-      const maxTop = Math.max(0, container.scrollHeight - container.clientHeight);
-      const beforeTop = Math.round(container.scrollTop);
-      const nearBottom = beforeTop >= maxTop - 4;
-      const step = Math.max(450, Math.round((container.clientHeight || 700) * 0.85));
-      container.scrollTop = nearBottom ? container.scrollHeight : Math.min(maxTop, beforeTop + step);
-      container.dispatchEvent(new Event("scroll", { bubbles: true }));
-      await sleep(350);
-
-      const nextSegments = scrapeTranscriptFromDom();
-      allSegments = dedupeSegments(allSegments.concat(nextSegments));
-
-      const signature = `${allSegments.length}|${Math.round(container.scrollTop)}|${container.scrollHeight}`;
-      if (nearBottom && signature === lastSignature) stableRounds += 1;
-      else stableRounds = 0;
-      lastSignature = signature;
-    }
-
-    log("Transcript panel scroll complete", { rows: allSegments.length });
-    return allSegments;
-  }
-
-  async function openTranscriptPanel() {
-    if (segmentsHaveText(scrapeTranscriptFromDom())) {
-      log("Transcript panel already appears to be open");
-      return true;
-    }
-
-    log("Trying to open YouTube transcript panel");
-
-    const expand =
-      queryDeep("#expand") ||
-      queryDeep("tp-yt-paper-button#expand") ||
-      deepQueryAll(document, (element) => {
-        const label = normalizeLine(element.getAttribute && element.getAttribute("aria-label")).toLowerCase();
-        return element.matches && element.matches("button, tp-yt-paper-button") && label.includes("show more");
-      })[0];
-
-    if (clickElement(expand)) {
-      log("Expanded video description");
-      await sleep(450);
-    }
-
-    const descriptionTranscript = queryDeep("ytd-video-description-transcript-section-renderer");
-    const descriptionTranscriptButton = descriptionTranscript && deepQueryAll(descriptionTranscript, (element) => {
-      if (!(element.matches && element.matches("button, tp-yt-paper-button, ytd-button-renderer button"))) return false;
-      return transcriptKeywordText(element);
-    }).find(visibleEnough);
-
-    if (clickElement(descriptionTranscriptButton)) {
-      log("Clicked Show transcript in the description");
-      await sleep(700);
-      return true;
-    }
-
-    const directTranscriptButton = deepQueryAll(document, (element) => {
-      if (!(element.matches && element.matches("button, tp-yt-paper-button, ytd-button-renderer button"))) return false;
-      if (isPikoElement(element)) return false;
-      return transcriptKeywordText(element);
-    }).find(visibleEnough);
-
-    if (clickElement(directTranscriptButton)) {
-      log("Clicked direct transcript button");
-      await sleep(700);
-      return true;
-    }
-
-    for (const menuItem of deepQueryAll(document, (element) => {
-      return element.matches && element.matches("ytd-menu-service-item-renderer, tp-yt-paper-item") && transcriptKeywordText(element);
-    })) {
-      if (clickElement(menuItem)) {
-        log("Clicked existing transcript menu item");
-        await sleep(700);
-        return true;
-      }
-    }
-
-    const moreButton = deepQueryAll(document, (element) => {
-      if (!(element.matches && element.matches("button, ytd-menu-renderer button, #button-shape button"))) return false;
-      if (isPikoElement(element)) return false;
-      const label = normalizeLine(
-        [
-          element.getAttribute && element.getAttribute("aria-label"),
-          element.getAttribute && element.getAttribute("title"),
-          element.textContent
-        ]
-          .filter(Boolean)
-          .join(" ")
-      ).toLowerCase();
-      return label.includes("more actions") || label === "more" || label.includes("action menu");
-    }).find(visibleEnough);
-
-    if (clickElement(moreButton)) {
-      log("Opened YouTube more-actions menu");
-      await sleep(600);
-      const transcriptMenuItem = deepQueryAll(document, (element) => {
-        return element.matches && element.matches("ytd-menu-service-item-renderer, tp-yt-paper-item") && transcriptKeywordText(element);
-      }).find(visibleEnough);
-
-      if (clickElement(transcriptMenuItem)) {
-        log("Clicked transcript item from more-actions menu");
-        await sleep(900);
-        return true;
-      }
-    }
-
-    warn("Could not open transcript panel automatically");
-    return false;
-  }
-
-  async function waitForTranscriptRows(maxMs) {
-    const started = Date.now();
-    let bestSegments = [];
-
-    while (Date.now() - started < maxMs) {
-      const segments = scrapeTranscriptFromDom();
-      if (segments.length > bestSegments.length) bestSegments = segments;
-      if (segmentsHaveText(segments)) return segments;
-      await sleep(250);
-    }
-
-    return bestSegments;
-  }
-
-  async function extractTranscriptFromPanel() {
-    const opened = await openTranscriptPanel();
-    if (!opened) {
-      throw new Error('Could not open YouTube transcript panel automatically. Open "Show transcript" manually and retry.');
-    }
-
-    const initialSegments = await waitForTranscriptRows(PANEL_WAIT_MS);
-    if (!segmentsHaveText(initialSegments)) {
-      throw new Error("Transcript panel opened, but no transcript rows appeared.");
-    }
-
-    const loadedSegments = await scrollTranscriptPanelToLoadAll(PANEL_SCROLL_MS);
-    const finalSegments = loadedSegments.length >= initialSegments.length ? loadedSegments : initialSegments;
-
-    if (!segmentsHaveText(finalSegments)) {
-      throw new Error("Transcript panel was empty or only contained timestamps.");
-    }
-
-    const text = segmentsToText(finalSegments);
-    if (!text) {
-      throw new Error("Transcript panel rows were detected, but no readable text could be extracted.");
-    }
-
-    log("Extracted transcript from YouTube panel", { rows: finalSegments.length });
+    const element = row.querySelector(".ytAttributedStringHost[role='text'], .yt-core-attributed-string, .segment-text");
+    let text = normalizeLine((element || row).textContent);
+    if (timestamp && text.startsWith(timestamp)) text = normalizeLine(text.slice(timestamp.length));
     return text;
   }
 
-  function extractBalancedJson(text, startIndex) {
-    let depth = 0;
-    let inString = false;
-    let stringQuote = "";
-    let escaped = false;
-
-    for (let index = startIndex; index < text.length; index += 1) {
-      const char = text[index];
-
-      if (inString) {
-        if (escaped) {
-          escaped = false;
-        } else if (char === "\\") {
-          escaped = true;
-        } else if (char === stringQuote) {
-          inString = false;
-        }
-        continue;
-      }
-
-      if (char === '"' || char === "'") {
-        inString = true;
-        stringQuote = char;
-        continue;
-      }
-
-      if (char === "{") {
-        depth += 1;
-      } else if (char === "}") {
-        depth -= 1;
-        if (depth === 0) return text.slice(startIndex, index + 1);
-      }
-    }
-
-    return "";
+  function dedupeSegments(segments) {
+    const seen = new Set();
+    return segments
+      .filter((segment) => {
+        const key = `${segment.timestamp}|${segment.text}`;
+        if (!segment.text || seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      })
+      .map((segment, order) => ({ ...segment, order }))
+      .sort((a, b) => (a.start != null && b.start != null && a.start - b.start) || a.order - b.order);
   }
 
-  function parsePlayerResponse(value) {
-    if (!value) return null;
+  function segment(timestamp, text) {
+    return { start: parseTimestampToSeconds(timestamp), timestamp, text };
+  }
 
-    if (typeof value === "string") {
-      try {
-        return JSON.parse(value);
-      } catch (error) {
-        return null;
+  function readRows(panel) {
+    return Array.from(panel.querySelectorAll(ROWS), (row) => {
+      const timestamp = timestampFromRow(row);
+      return segment(timestamp, segmentTextFromRow(row, timestamp));
+    });
+  }
+
+  function parsePlainTranscriptText(text) {
+    const lines = String(text || "").split("\n").map(normalizeLine).filter(Boolean);
+    const segments = [];
+    lines.forEach((line, index) => {
+      const inline = line.match(INLINE_TIMESTAMP_RE);
+      if (inline) segments.push(segment(inline[1], inline[2]));
+      else if (TIMESTAMP_RE.test(line) && lines[index + 1] && !TIMESTAMP_RE.test(lines[index + 1])) {
+        segments.push(segment(line, lines[index + 1]));
       }
+    });
+    return dedupeSegments(segments);
+  }
+
+  function segmentsToText(segments) {
+    return segments.map(({ timestamp, text }) => (timestamp ? `[${timestamp}] ${text}` : text)).join("\n");
+  }
+
+  // --- The panel ---------------------------------------------------------------------
+
+  // Some videos show the transcript in a panel with no name, so go by its rows. Chapter
+  // panels list times too, but never contain transcript rows.
+  function isTranscriptPanelElement(element) {
+    const target = String(element.getAttribute("target-id") || "").toLowerCase();
+    return target.includes("transcript") || Boolean(element.querySelector(ROWS));
+  }
+
+  function isShown(element) {
+    return Boolean(element && element.isConnected && element.getClientRects().length);
+  }
+
+  function openPanel() {
+    return Array.from(document.querySelectorAll(PANEL)).find((panel) => isShown(panel) && isTranscriptPanelElement(panel)) || null;
+  }
+
+  async function until(check, timeoutMs, signal) {
+    const wait = window.IgBulkDownloader.wait;
+    const end = Date.now() + timeoutMs;
+    for (;;) {
+      const value = check();
+      if (value || Date.now() > end) return value || null;
+      await wait(120, signal);
+    }
+  }
+
+  function shownButton(selector) {
+    return Array.from(document.querySelectorAll(selector)).find((button) => isShown(button) && !button.disabled);
+  }
+
+  // Opens the panel from the description. It finds the button by its place on the page
+  // rather than its words, so it works in every language.
+  async function openTranscriptPanel(signal) {
+    let expanded = false;
+    let button = shownButton(SECTION_BUTTON);
+    if (!button) {
+      const expand = await until(() => shownButton("ytd-watch-metadata tp-yt-paper-button#expand, ytd-watch-metadata #description #expand"), OPEN_TIMEOUT_MS, signal);
+      if (expand) {
+        expand.click();
+        expanded = true;
+      }
+      button = await until(() => shownButton(SECTION_BUTTON), expanded ? OPEN_TIMEOUT_MS / 2 : 0, signal);
     }
 
-    if (value.args && value.args.player_response) return parsePlayerResponse(value.args.player_response);
-    if (value.captions || value.captionTracks) return value;
+    const restore = () => {
+      const collapse = expanded && shownButton("ytd-watch-metadata tp-yt-paper-button#collapse");
+      if (collapse) collapse.click();
+    };
+    if (!button) {
+      restore();
+      return null;
+    }
+    button.click();
+    return restore;
+  }
+
+  function scrollerFor(panel) {
+    let element = panel.querySelector(ROWS);
+    while (element && element !== panel) {
+      if (element.scrollHeight > element.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(element).overflowY)) return element;
+      element = element.parentElement;
+    }
     return null;
   }
 
-  function isPlayerResponseForVideo(playerResponse, videoId) {
-    const responseVideoId = playerResponse && playerResponse.videoDetails && playerResponse.videoDetails.videoId;
-    return !videoId || !responseVideoId || responseVideoId === videoId;
-  }
+  // YouTube normally adds every line at once. If it adds them as you scroll, keep going for
+  // as long as new ones appear, and fail rather than save part of a transcript.
+  async function readWholePanel(panel, { signal, onProgress }) {
+    const wait = window.IgBulkDownloader.wait;
+    const count = () => panel.querySelectorAll(ROWS).length;
+    await until(count, ROWS_TIMEOUT_MS, signal);
+    if (!count()) throw problem("The transcript didn’t load", "YouTube opened it but showed no lines. Try again.");
 
-  function readPlayerResponseFromDom(videoId) {
-    const candidates = [
-      document.querySelector("ytd-watch-flexy"),
-      document.querySelector("ytd-player"),
-      document.querySelector("#movie_player")
-    ];
-
-    for (const node of candidates) {
-      if (!node) continue;
-      let nodePlayerResponse = null;
-      try {
-        nodePlayerResponse = typeof node.getPlayerResponse === "function" ? node.getPlayerResponse() : null;
-      } catch (error) {
-        nodePlayerResponse = null;
+    let segments = readRows(panel);
+    const scroller = scrollerFor(panel);
+    const end = Date.now() + SCROLL_TIMEOUT_MS;
+    let quiet = 0;
+    while (quiet < 3) {
+      if (Date.now() > end) throw problem("The transcript is still loading", "It’s very long. Try again in a moment.");
+      const before = `${count()}|${scroller ? scroller.scrollHeight : 0}`;
+      if (scroller) scroller.scrollTop = scroller.scrollHeight;
+      await wait(180, signal);
+      if (`${count()}|${scroller ? scroller.scrollHeight : 0}` === before) quiet += 1;
+      else {
+        quiet = 0;
+        segments = segments.concat(readRows(panel));
       }
-
-      const values = [
-        node.playerData,
-        node.playerResponse,
-        node.__data && node.__data.playerResponse,
-        nodePlayerResponse
-      ];
-
-      for (const value of values) {
-        const playerResponse = parsePlayerResponse(value);
-        if (playerResponse && isPlayerResponseForVideo(playerResponse, videoId)) return playerResponse;
-      }
+      if (onProgress) onProgress(count());
     }
-
-    return null;
+    return dedupeSegments(segments.concat(readRows(panel)));
   }
 
-  function readPlayerResponseFromScripts(videoId) {
-    const patterns = [
-      /(?:var\s+)?ytInitialPlayerResponse\s*=\s*\{/g,
-      /window\[['"]ytInitialPlayerResponse['"]\]\s*=\s*\{/g
-    ];
-
-    for (const script of document.scripts || []) {
-      const content = script.textContent || "";
-      if (!content.includes("ytInitialPlayerResponse") || !content.includes("captionTracks")) continue;
-
-      for (const pattern of patterns) {
-        pattern.lastIndex = 0;
-        let match = pattern.exec(content);
-        while (match) {
-          const objectStart = content.indexOf("{", match.index);
-          const jsonText = objectStart >= 0 ? extractBalancedJson(content, objectStart) : "";
-          const playerResponse = parsePlayerResponse(jsonText);
-          if (playerResponse && isPlayerResponseForVideo(playerResponse, videoId)) return playerResponse;
-          match = pattern.exec(content);
-        }
-      }
+  async function fromPanel(options) {
+    let panel = openPanel();
+    let restore = null;
+    const alreadyOpen = Boolean(panel);
+    if (!panel) {
+      restore = await openTranscriptPanel(options.signal);
+      if (!restore) return null;
+      panel = await until(openPanel, ROWS_TIMEOUT_MS, options.signal);
     }
-
-    return null;
-  }
-
-  function findPlayerResponse(videoId) {
-    const candidates = [
-      parsePlayerResponse(window.ytInitialPlayerResponse) ||
-      parsePlayerResponse(window.ytplayer && window.ytplayer.config) ||
-      null,
-      readPlayerResponseFromDom(videoId),
-      readPlayerResponseFromScripts(videoId)
-    ];
-    return candidates.find((playerResponse) => playerResponse && isPlayerResponseForVideo(playerResponse, videoId)) || null;
-  }
-
-  function findCaptionTracks(videoId) {
     try {
-      const playerResponse = findPlayerResponse(videoId);
-      const tracks =
-        (playerResponse &&
-          playerResponse.captions &&
-          playerResponse.captions.playerCaptionsTracklistRenderer &&
-          playerResponse.captions.playerCaptionsTracklistRenderer.captionTracks) ||
-        (playerResponse && playerResponse.captionTracks) ||
-        [];
+      if (!panel) throw problem("The transcript didn’t open", "YouTube didn’t respond. Try again.");
+      return await readWholePanel(panel, options);
+    } finally {
+      // Close only what Piko opened.
+      if (!alreadyOpen && panel) {
+        const close = panel.querySelector("#visibility-button button");
+        if (close) close.click();
+      }
+      if (restore) restore();
+    }
+  }
 
-      return Array.isArray(tracks) && tracks.length ? tracks : null;
+  // --- Caption files -----------------------------------------------------------------
+
+  function captionTracksFromPage(videoId) {
+    for (const script of document.scripts) {
+      const content = script.textContent || "";
+      if (!content.includes("ytInitialPlayerResponse") || !content.includes(`"videoId":"${videoId}"`)) continue;
+      const list = /"captionTracks":(\[.*?\])(?=,"(?:audioTracks|translationLanguages|defaultAudioTrackIndex)")/.exec(content);
+      try {
+        if (list) return JSON.parse(list[1]);
+      } catch (error) {
+        return [];
+      }
+    }
+    return [];
+  }
+
+  function parseTranscriptJson(text) {
+    let data = null;
+    try {
+      data = JSON.parse(text);
     } catch (error) {
-      console.warn("Error finding caption tracks:", error);
+      return [];
+    }
+    return ((data && data.events) || [])
+      .filter((event) => Array.isArray(event.segs))
+      .map((event) => {
+        const line = normalizeLine(event.segs.map((part) => (part && part.utf8) || "").join(""));
+        return segment(formatTimestamp(Number(event.tStartMs || 0) / 1000), line);
+      })
+      .filter((entry) => entry.text);
+  }
+
+  // Prefers captions written by a person, in the language of the audio.
+  function selectBestTrack(tracks) {
+    const spoken = tracks.find((track) => track.kind === "asr");
+    const language = spoken && String(spoken.languageCode || "").split("-")[0];
+    const written = tracks.filter((track) => track.kind !== "asr");
+    return written.find((track) => language && String(track.languageCode).startsWith(language)) || written[0] || spoken || null;
+  }
+
+  async function fromCaptionFile(videoId, signal) {
+    const track = selectBestTrack(captionTracksFromPage(videoId));
+    if (!track || !track.baseUrl) return null;
+    const url = new URL(track.baseUrl, location.href);
+    url.searchParams.set("fmt", "json3");
+    const timeout = AbortSignal.timeout(FETCH_TIMEOUT_MS);
+    try {
+      const response = await fetch(url, { credentials: "include", signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
+      return response.ok ? parseTranscriptJson(await response.text()) : null;
+    } catch (error) {
       return null;
     }
   }
 
-  function selectBestTrack(tracks) {
-    if (!tracks || !tracks.length) return null;
-    
-    const english = tracks.find((track) => {
-      const lang = (track.languageCode || "").toLowerCase();
-      return lang === "en" || lang.startsWith("en-");
-    });
-    if (english) return english;
-    
-    const notAsr = tracks.find((track) => track.kind !== "asr");
-    if (notAsr) return notAsr;
-    
-    return tracks[0];
-  }
-
-  function transcriptUrl(track, format) {
-    const rawUrl = track && (track.baseUrl || track.url);
-    if (!rawUrl) return "";
-
+  async function extractTranscript(videoId, options) {
+    const { signal, onProgress } = options || {};
+    let failure = null;
+    let segments = null;
     try {
-      const url = new URL(rawUrl, location.href);
-      if (format && !url.searchParams.has("fmt") && !url.searchParams.has("format")) {
-        url.searchParams.set("fmt", format);
-      }
-      return url.toString();
+      segments = await fromPanel({ signal, onProgress });
     } catch (error) {
-      if (!format || rawUrl.includes("fmt=") || rawUrl.includes("format=")) return rawUrl;
-      return `${rawUrl}${rawUrl.includes("?") ? "&" : "?"}fmt=${encodeURIComponent(format)}`;
+      if (signal && signal.aborted) throw error;
+      failure = error;
     }
+    if (!segments || !segments.length) segments = await fromCaptionFile(videoId, signal);
+    if (segments && segments.length) return { text: segmentsToText(segments), lines: segments.length };
+    if (failure) throw failure;
+    throw problem("No transcript for this video", "YouTube hasn’t made one available.");
   }
 
-  async function fetchTranscriptText(track) {
-    const url = transcriptUrl(track, "json3");
-    if (!url) {
-      throw new Error("Invalid transcript track");
-    }
-
-    const candidates = [url];
-    const originalUrl = transcriptUrl(track);
-    if (originalUrl && originalUrl !== url) candidates.push(originalUrl);
-
-    let lastError = null;
-    for (const candidateUrl of candidates) {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
-
-      try {
-        const response = await fetch(candidateUrl, {
-          cache: "no-store",
-          credentials: "include",
-          signal: controller.signal
-        });
-
-        if (!response.ok) {
-          throw new Error(`Transcript request failed: ${response.status}`);
-        }
-
-        const body = await response.text();
-        const transcript = parseTranscriptText(body);
-        if (transcript) return transcript;
-        lastError = new Error("Transcript response was empty");
-      } catch (error) {
-        lastError = error;
-      } finally {
-        clearTimeout(timeout);
-      }
-    }
-
-    throw lastError || new Error("Could not download transcript");
-  }
-
-  async function extractTranscript(videoId) {
-    const errors = [];
-
-    try {
-      const panelText = await extractTranscriptFromPanel();
-      return {
-        text: panelText,
-        language: "unknown",
-        isAutoGenerated: false,
-        source: "transcript-panel"
-      };
-    } catch (error) {
-      warn("Panel transcript extraction failed", error);
-      errors.push(error.message || String(error));
-    }
-
-    log("Trying caption-track fallback");
-    try {
-      const tracks = findCaptionTracks(videoId);
-
-      if (!tracks || !tracks.length) {
-        throw new Error("No caption tracks found in YouTube player data.");
-      }
-
-      const selectedTrack = selectBestTrack(tracks);
-      if (!selectedTrack) {
-        throw new Error("Could not select a transcript track.");
-      }
-
-      const transcript = await fetchTranscriptText(selectedTrack);
-
-      if (!transcript) {
-        throw new Error("Caption-track transcript response was empty.");
-      }
-
-      log("Extracted transcript from caption-track fallback", {
-        language: selectedTrack.languageCode || "unknown",
-        isAutoGenerated: selectedTrack.kind === "asr"
-      });
-
-      return {
-        text: transcript,
-        language: selectedTrack.languageCode || "unknown",
-        isAutoGenerated: selectedTrack.kind === "asr",
-        source: "caption-track"
-      };
-    } catch (error) {
-      warn("Caption-track transcript fallback failed", error);
-      errors.push(error.message || String(error));
-    }
-
-    const detail = errors.filter(Boolean).join(" ");
-    if (/No caption tracks found in YouTube player data\./.test(detail) && /Could not open YouTube transcript panel automatically\./.test(detail)) {
-      throw new Error("YouTube has not exposed captions or a transcript panel for this video yet. Try again later.");
-    }
-    if (/Could not open YouTube transcript panel automatically/.test(detail)) {
-      throw new Error('Could not open YouTube transcript panel automatically. Open "Show transcript" manually, wait for transcript rows, then retry.');
-    }
-
-    throw new Error(
-      `No usable transcript was found for this video.${detail ? ` ${detail}` : ""} Try opening "Show transcript" manually and retrying.`
-    );
-  }
-
-  async function checkTranscriptAvailable() {
-    return Boolean(findTranscriptPanelRoot() || findCaptionTracks());
-  }
-
-  const transcriptApi = {
-    extractTranscript,
-    checkTranscriptAvailable
-  };
+  window.IgBulkYouTubeTranscript = { extractTranscript };
 
   if (window.__PIKO_TEST__) {
-    transcriptApi.__test = {
+    window.IgBulkYouTubeTranscript.__test = {
+      dedupeSegments,
+      formatTimestamp,
       isTranscriptPanelElement,
       parsePlainTranscriptText,
+      parseTranscriptJson,
       segmentTextFromRow,
+      segmentsToText,
+      selectBestTrack,
       timestampFromRow
     };
   }
-
-  window.IgBulkYouTubeTranscript = transcriptApi;
 })();

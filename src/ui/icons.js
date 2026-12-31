@@ -26,8 +26,12 @@
     reel: `<path d="M8 4H16C17.1046 4 18 4.89543 18 6V18C18 19.1046 17.1046 20 16 20H8C6.89543 20 6 19.1046 6 18V6C6 4.89543 6.89543 4 8 4Z" ${S}/><path d="M11 9.5L15 12L11 14.5V9.5Z" ${S}/>`,
     // Classic 6-tooth cog — stays open/legible at the dock's 16px size.
     settings: `<path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z" ${S}/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" ${S}/>`,
-    spinner: '<path d="M21 12a9 9 0 0 1-9 9" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+    spinner: `<path d="M21 12a9 9 0 0 1-9 9" ${S}/>`,
     thumbnail: MARQUEE,
+    alert: `<path d="M12 8V12.5M12 16H12.01M21 12C21 16.9706 16.9706 21 12 21C7.02944 21 3 16.9706 3 12C3 7.02944 7.02944 3 12 3C16.9706 3 21 7.02944 21 12Z" ${S}/>`,
+    camera: `<path d="M8.6 5.4L9.3 4.5C9.7 4.2 10.1 4 10.6 4H13.4C13.9 4 14.3 4.2 14.7 4.5L15.4 5.4C15.8 5.8 16.3 6 16.8 6H18C19.6569 6 21 7.34315 21 9V16C21 17.6569 19.6569 19 18 19H6C4.34315 19 3 17.6569 3 16V9C3 7.34315 4.34315 6 6 6H7.2C7.7 6 8.2 5.8 8.6 5.4Z" ${S}/><path d="M15.25 12.25C15.25 14.0449 13.7949 15.5 12 15.5C10.2051 15.5 8.75 14.0449 8.75 12.25C8.75 10.4551 10.2051 9 12 9C13.7949 9 15.25 10.4551 15.25 12.25Z" ${S}/>`,
+    close: `<path d="M17 7L7 17M7 7L17 17" ${S}/>`,
+    done: `<path d="M5 12.5L10 17.5L19 7" ${S}/>`,
     visible: `<path d="M15 12C15 13.6569 13.6569 15 12 15C10.3431 15 9 13.6569 9 12C9 10.3431 10.3431 9 12 9C13.6569 9 15 10.3431 15 12Z" ${S}/><path d="M21.2246 10.6522C16.4094 3.11588 7.59077 3.11597 2.77557 10.6523C2.25157 11.4724 2.25157 12.5277 2.77557 13.3478C7.59077 20.8841 16.4094 20.884 21.2246 13.3477C21.7486 12.5276 21.7486 11.4723 21.2246 10.6522Z" ${S}/>`
   };
   ICONS.cancel = ICONS.clear;
@@ -38,16 +42,28 @@
     return `<svg class="ig-bulk-icon${classAttr}" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">${paths}</svg>`;
   }
 
-  function dockButton(action, ariaLabel, iconName, label, options) {
-    const pressed = options && options.pressed != null ? ` aria-pressed="${options.pressed ? "true" : "false"}"` : "";
-    const defaultTitle = options && options.persistDefaultTitle !== false ? ` data-default-title="${ariaLabel}"` : "";
+  // Icon buttons carry their name in aria-label and show it in a styled tip on hover or focus.
+  function dockButton({ action, icon: iconName, label, hint, toggle }) {
     return [
-      `<button type="button" class="ig-bulk-icon-button" data-action="${action}" data-label="${label}"${defaultTitle} aria-label="${ariaLabel}" title="${ariaLabel}"${pressed}>`,
+      `<button type="button" class="ig-bulk-icon-button" data-action="${action}" aria-label="${hint || label}"${toggle ? ' aria-pressed="false"' : ""}>`,
       icon(iconName),
-      `<span>${label}</span>`,
+      `<span class="ig-bulk-tip" aria-hidden="true">${label}</span>`,
       "</button>"
     ].join("");
   }
 
-  window.IgBulkIcons = { icon, dockButton };
+  // "loading" shows a spinner, "done" a brief check, "" the button's own icon.
+  function setButtonState(button, state) {
+    clearTimeout(button.__pikoTimer);
+    if (!button.dataset.icon) button.dataset.icon = "download";
+    const loading = state === "loading";
+    const current = button.querySelector(".ig-bulk-icon");
+    const next = loading ? icon("spinner", "is-spinning") : icon(state === "done" ? "done" : button.dataset.icon);
+    if (current) current.outerHTML = next;
+    button.disabled = loading;
+    button.classList.toggle("is-loading", loading);
+    if (state === "done") button.__pikoTimer = setTimeout(() => setButtonState(button, ""), 1600);
+  }
+
+  window.IgBulkIcons = { dockButton, icon, setButtonState };
 })();

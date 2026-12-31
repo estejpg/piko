@@ -2,15 +2,18 @@
   "manifest_version": 3,
   "name": "Piko",
   "short_name": "Piko",
-  "description": "Contextual Instagram media, YouTube thumbnail, transcript, selection, and batch download tools.",
-  "version": "0.3.1",
+  "description": "Save Instagram posts, reels and stories, and YouTube thumbnails, transcripts and screenshots, from buttons on the page.",
+  "version": "0.4.0",
   "icons": {
     "16": "icons/16-piko-browser-logo.png",
     "32": "icons/32-piko-browser-logo.png",
     "48": "icons/48-piko-browser-logo.png",
     "128": "icons/128-piko-browser-logo.png"
   },
-  "permissions": ["activeTab", "storage"],
+  "permissions": [
+    "storage",
+    "activeTab"
+  ],
   "host_permissions": [
     "https://instagram.com/*",
     "https://*.instagram.com/*",
@@ -18,7 +21,6 @@
     "https://*.cdninstagram.net/*",
     "https://*.fbcdn.net/*",
     "https://www.youtube.com/*",
-    "https://m.youtube.com/*",
     "https://i.ytimg.com/*"
   ],
   "action": {
@@ -37,13 +39,21 @@
   },
   "content_scripts": [
     {
-      "matches": ["https://instagram.com/*", "https://*.instagram.com/*"],
-      "js": ["src/content/mainWorldBridge.js"],
+      "matches": [
+        "https://instagram.com/*",
+        "https://*.instagram.com/*"
+      ],
+      "js": [
+        "src/content/mainWorldBridge.js"
+      ],
       "run_at": "document_start",
       "world": "MAIN"
     },
     {
-      "matches": ["https://instagram.com/*", "https://*.instagram.com/*"],
+      "matches": [
+        "https://instagram.com/*",
+        "https://*.instagram.com/*"
+      ],
       "js": [
         "src/shared/messages.js",
         "src/shared/settingsStore.js",
@@ -52,8 +62,12 @@
         "src/shared/shortcuts.js",
         "src/media/mediaResolver.js",
         "src/downloads/downloader.js",
+        "src/downloads/saveTask.js",
+        "src/ui/theme.js",
         "src/ui/icons.js",
         "src/ui/ToastHost.js",
+        "src/ui/Dock.js",
+        "src/ui/SelectionDock.js",
         "src/ui/ProfileSideMenu.js",
         "src/ui/FeedTopButton.js",
         "src/ui/TimelinePostActions.js",
@@ -62,11 +76,15 @@
         "src/ui/StoryViewerActions.js",
         "src/content/instagramContent.js"
       ],
-      "css": ["styles/content.css"],
+      "css": [
+        "styles/content.css"
+      ],
       "run_at": "document_idle"
     },
     {
-      "matches": ["https://www.youtube.com/*", "https://m.youtube.com/*"],
+      "matches": [
+        "https://www.youtube.com/*"
+      ],
       "js": [
         "src/shared/messages.js",
         "src/shared/settingsStore.js",
@@ -74,13 +92,20 @@
         "src/shared/downloadHistory.js",
         "src/shared/shortcuts.js",
         "src/downloads/downloader.js",
+        "src/downloads/saveTask.js",
+        "src/ui/theme.js",
         "src/ui/icons.js",
         "src/ui/ToastHost.js",
+        "src/ui/Dock.js",
+        "src/ui/SelectionDock.js",
         "src/media/youtubeTranscript.js",
+        "src/media/youtubeFrame.js",
         "src/ui/YouTubeThumbnailControl.js",
         "src/content/youtubeContent.js"
       ],
-      "css": ["styles/content.css"],
+      "css": [
+        "styles/content.css"
+      ],
       "run_at": "document_idle"
     }
   ]

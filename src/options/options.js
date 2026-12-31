@@ -1,105 +1,84 @@
 (function () {
-  const filenamePreset = document.getElementById("filenamePreset");
-  const filenamePattern = document.getElementById("filenamePattern");
-  const showReliabilityToasts = document.getElementById("showReliabilityToasts");
-  const enableKeyboardShortcuts = document.getElementById("enableKeyboardShortcuts");
-  const showFeedButton = document.getElementById("showFeedButton");
-  const selectedFolder = document.getElementById("selectedFolder");
-  const status = document.getElementById("status");
-  const settingsStore = window.IgBulkSettingsStore;
-  const presets = window.IG_BULK_FILENAME_PRESETS || [];
-  let currentSettings = settingsStore.defaults();
-  let applyingPreset = false;
+  const store = window.IgBulkSettingsStore;
+  const presets = window.IG_BULK_FILENAME_PRESETS;
+  const TOKENS = ["username", "title", "date", "takenAt", "id", "type", "index"];
+  const byId = (id) => document.getElementById(id);
+  const preset = byId("filenamePreset");
+  const pattern = byId("filenamePattern");
+  const switches = ["showFeedButton", "enableKeyboardShortcuts", "showReliabilityToasts"].map(byId);
+  let statusTimer = null;
+  let saveTimer = null;
 
-  function setStatus(message) {
-    status.textContent = message;
-    setTimeout(() => {
-      status.textContent = "Ready";
-    }, 1800);
+  function renderPreview() {
+    const value = pattern.value.trim() || store.defaults().filenamePattern;
+    byId("preview").textContent = window.IgBulkFilename.example(value);
   }
 
-  function populatePresets() {
-    filenamePreset.replaceChildren();
-    presets.forEach((preset) => {
-      const option = document.createElement("option");
-      option.value = preset.id;
-      option.textContent = preset.label;
-      filenamePreset.appendChild(option);
-    });
-  }
-
-  function findPreset(id) {
-    return presets.find((preset) => preset.id === id) || null;
-  }
-
-  function applyPresetToPattern(presetId, { forcePattern = false } = {}) {
-    const preset = findPreset(presetId);
-    const isCustom = !preset || preset.id === "custom";
-    filenamePattern.disabled = !isCustom;
-    if (!isCustom && forcePattern) {
-      applyingPreset = true;
-      filenamePattern.value = preset.pattern;
-      applyingPreset = false;
+  async function save(change) {
+    let message = "Saved";
+    try {
+      await store.patch(change);
+    } catch (error) {
+      message = "Couldn’t save. Try again.";
     }
+    byId("status").textContent = message;
+    clearTimeout(statusTimer);
+    statusTimer = setTimeout(() => (byId("status").textContent = ""), 1800);
   }
 
-  function save() {
-    const presetId = filenamePreset.value || "custom";
-    const preset = findPreset(presetId);
-    const isCustom = !preset || preset.id === "custom";
-    const patternValue = isCustom
-      ? filenamePattern.value.trim() || settingsStore.defaults().filenamePattern
-      : (preset.pattern || filenamePattern.value.trim() || settingsStore.defaults().filenamePattern);
+  function savePattern() {
+    clearTimeout(saveTimer);
+    save({ filenamePreset: preset.value, filenamePattern: pattern.value });
+  }
 
-    const settings = {
-      ...currentSettings,
-      filenamePreset: presetId,
-      filenamePattern: patternValue,
-      showReliabilityToasts: showReliabilityToasts.checked,
-      enableKeyboardShortcuts: enableKeyboardShortcuts.checked,
-      showFeedButton: showFeedButton.checked,
-      selectedFolderName: selectedFolder.dataset.folderName || ""
-    };
+  // Typing your own pattern is what "Custom" means, so there is nothing to unlock first.
+  function onPatternInput() {
+    preset.value = "custom";
+    renderPreview();
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(savePattern, 400);
+  }
 
-    settingsStore.patch(settings).then(() => {
-      setStatus("Settings saved.");
+  function render(settings) {
+    // Leave the pattern alone while someone is typing in it.
+    if (document.activeElement !== pattern) {
+      pattern.value = settings.filenamePattern;
+      preset.value = presets.some(({ id }) => id === settings.filenamePreset) ? settings.filenamePreset : "custom";
+    }
+    switches.forEach((input) => (input.checked = settings[input.id]));
+    document.querySelectorAll("[data-folder]").forEach((element) => {
+      element.textContent = settings.folders[element.dataset.folder] || "Downloads";
     });
+    renderPreview();
   }
 
-  function renderSettings(nextSettings) {
-    const settings = settingsStore.normalize(nextSettings);
-    currentSettings = settings;
-    const presetId = settings.filenamePreset || "custom";
-    filenamePreset.value = findPreset(presetId) ? presetId : "custom";
-    filenamePattern.value = settings.filenamePattern;
-    applyPresetToPattern(filenamePreset.value, {
-      forcePattern: filenamePreset.value !== "custom"
-    });
-    showReliabilityToasts.checked = settings.showReliabilityToasts !== false;
-    enableKeyboardShortcuts.checked = Boolean(settings.enableKeyboardShortcuts);
-    showFeedButton.checked = Boolean(settings.showFeedButton);
-    renderSelectedFolder(settings.selectedFolderName);
-  }
+  preset.replaceChildren(...presets.map(({ id, label }) => new Option(label, id)));
+  byId("tokens").replaceChildren(
+    ...TOKENS.map((token) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "quiet";
+      button.textContent = `{${token}}`;
+      button.addEventListener("click", () => {
+        pattern.setRangeText(button.textContent, pattern.selectionStart, pattern.selectionEnd, "end");
+        pattern.focus();
+        onPatternInput();
+      });
+      return button;
+    })
+  );
 
-  function renderSelectedFolder(folderName) {
-    selectedFolder.dataset.folderName = folderName || "";
-    selectedFolder.textContent = folderName ? folderName : "Browser downloads";
-  }
-
-  populatePresets();
-  settingsStore.load().then(renderSettings);
-  settingsStore.subscribe(renderSettings);
-
-  filenamePreset.addEventListener("change", () => {
-    applyPresetToPattern(filenamePreset.value, { forcePattern: true });
-    save();
+  preset.addEventListener("change", () => {
+    const chosen = presets.find(({ id }) => id === preset.value);
+    if (chosen.pattern) pattern.value = chosen.pattern;
+    else pattern.focus();
+    renderPreview();
+    savePattern();
   });
-  filenamePattern.addEventListener("change", () => {
-    if (applyingPreset || filenamePattern.disabled) return;
-    filenamePreset.value = "custom";
-    save();
-  });
-  showReliabilityToasts.addEventListener("change", save);
-  enableKeyboardShortcuts.addEventListener("change", save);
-  showFeedButton.addEventListener("change", save);
+  pattern.addEventListener("input", onPatternInput);
+  pattern.addEventListener("change", savePattern);
+  switches.forEach((input) => input.addEventListener("change", () => save({ [input.id]: input.checked })));
+
+  store.load().then(render);
+  store.subscribe(render);
 })();

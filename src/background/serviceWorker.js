@@ -1,39 +1,8 @@
-const DEFAULT_SETTINGS = {
-  filenamePattern: "{username}_{takenAt}_{id}",
-  filenamePreset: "default",
-  showFeedButton: true,
-  lastUiMode: "idle",
-  selectedFolderName: "",
-  showReliabilityToasts: true,
-  enableKeyboardShortcuts: false
-};
+importScripts("/src/shared/messages.js");
 
-chrome.runtime.onInstalled.addListener(() => {
-  chrome.storage.local.get(["settings"], (data) => {
-    if (!data.settings) {
-      chrome.storage.local.set({ settings: { ...DEFAULT_SETTINGS } });
-      return;
-    }
-    chrome.storage.local.set({
-      settings: {
-        ...DEFAULT_SETTINGS,
-        ...data.settings
-      }
-    });
-  });
-});
-
+// Content scripts cannot open the options page themselves, so they ask here.
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  if (!message || message.type !== "IG_BULK_GET_SETTINGS") return false;
-
-  chrome.storage.local.get(["settings"], (data) => {
-    sendResponse({
-      settings: {
-        ...DEFAULT_SETTINGS,
-        ...(data.settings || {})
-      }
-    });
-  });
-
+  if (!message || message.type !== IG_BULK_MESSAGES.OPEN_OPTIONS) return false;
+  chrome.runtime.openOptionsPage(() => sendResponse({ ok: !chrome.runtime.lastError }));
   return true;
 });

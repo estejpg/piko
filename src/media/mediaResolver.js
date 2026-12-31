@@ -11,7 +11,6 @@
   //
   // Profile bulk downloads paginate /api/v1/feed/user/{username}/username/ so they
   // cover the entire profile instead of only the tiles that happen to be rendered.
-  const SAFE_EXT_RE = /\.([0-9a-z]+)(?:[?#]|$)/i;
   const SHORTCODE_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
   // Instagram's public web app id; used only when the bridge stash is unavailable.
   const FALLBACK_WEB_APP_ID = "936619743392459";
@@ -19,20 +18,8 @@
   const CLAIM_KEY = "__piko_ig_www_claim";
   const MEDIA_ID_ATTR = "data-ig-bulk-media-id";
 
-  function sanitizeFilenamePart(value) {
-    return String(value || "unknown")
-      .trim()
-      .replace(/[<>:"/\\|?*\x00-\x1F]/g, "-")
-      .replace(/\s+/g, "-")
-      .replace(/-+/g, "-")
-      .slice(0, 120);
-  }
-
-  function extensionFromUrl(url, mediaType) {
-    const match = String(url || "").match(SAFE_EXT_RE);
-    if (match) return match[1].toLowerCase();
-    return mediaType === "video" ? "mp4" : "jpg";
-  }
+  const REQUEST_TIMEOUT_MS = 15000;
+  const POST_LINK_RE = /\/(?:p|reels?|tv)\/(?!audio\/)([^/?#]+)/;
 
   function mediaIdFromShortcode(shortcode) {
     let code = String(shortcode || "");
@@ -83,28 +70,48 @@
     return headers;
   }
 
+  function apiError(code, message) {
+    return Object.assign(new Error(message), { code });
+  }
+
   async function apiGet(path, params) {
     const url = new URL(path, "https://www.instagram.com");
     Object.entries(params || {}).forEach(([key, value]) => {
       if (value !== undefined && value !== null && value !== "") url.searchParams.set(key, value);
     });
 
-    const response = await fetch(url.toString(), {
-      headers: apiHeaders(),
-      credentials: "include"
-    });
+    let response;
+    let body;
+    try {
+      response = await fetch(url.toString(), {
+        headers: apiHeaders(),
+        credentials: "include",
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+      });
+      body = await response.text();
+    } catch (error) {
+      throw apiError("NETWORK", "Instagram didn’t respond.");
+    }
 
-    if (response.status === 429) {
-      const error = new Error("Instagram is temporarily limiting requests. Please try again in a few minutes.");
-      error.code = "RATE_LIMITED";
-      throw error;
+    let data = null;
+    try {
+      data = JSON.parse(body);
+    } catch (error) {
+      // A page instead of data means Instagram wants a login or a security check.
     }
-    if (!response.ok) {
-      const error = new Error(`Instagram API request failed: ${response.status}`);
-      error.status = response.status;
-      throw error;
+
+    const message = String((data && data.message) || "");
+    // Instagram also reports rate limits as a 401 that asks you to wait.
+    if (response.status === 429 || /wait a few minutes|rate limit/i.test(message)) {
+      throw apiError("RATE_LIMITED", "Instagram is limiting requests.");
     }
-    return response.json();
+    if (response.status === 404) throw apiError("NOT_FOUND", "Instagram couldn’t find this.");
+    if (!data || [401, 403].includes(response.status) || data.require_login || /login_required|checkpoint_required/.test(message)) {
+      if (response.status >= 500) throw apiError("NETWORK", `Instagram returned an error (${response.status}).`);
+      throw apiError("LOGIN_REQUIRED", "Instagram asked for a login.");
+    }
+    if (!response.ok) throw apiError("FAILED", `Instagram returned an error (${response.status}).`);
+    return data;
   }
 
   function bestVersionUrl(candidates) {
@@ -133,6 +140,11 @@
     );
   }
 
+  function captionOf(item) {
+    const text = item && item.caption && item.caption.text;
+    return text ? String(text).trim().split("\n")[0] : "";
+  }
+
   function normalizeApiChild(child, parent, index, fallbackUsername) {
     if (!child) return null;
     const mediaType = isVideoApiItem(child) ? "video" : "image";
@@ -149,7 +161,9 @@
       mediaType,
       url,
       order: index + 1,
-      sourcePostId: (parent && (parent.pk || parent.id)) || ""
+      sourcePostId: (parent && (parent.pk || parent.id)) || "",
+      title: captionOf(child) || captionOf(parent),
+      previewUrls: ((child.image_versions2 && child.image_versions2.candidates) || []).map((candidate) => candidate.url)
     });
   }
 
@@ -204,73 +218,74 @@
     rawItems.forEach((item) => items.push(...normalizeApiMedia(item)));
     return {
       items,
+      posts: rawItems.length,
       nextMaxId: data && data.more_available && data.next_max_id ? String(data.next_max_id) : ""
     };
   }
 
-  async function fetchStoryItems(options) {
-    const username = options && options.username;
-    const highlightId = options && options.highlightId;
-    const mediaId = options && options.mediaId ? String(options.mediaId) : "";
-    const all = Boolean(options && options.all);
+  function fileNameOf(url) {
+    try {
+      return new URL(url).pathname.split("/").pop();
+    } catch (error) {
+      return "";
+    }
+  }
 
-    let reelId = "";
-    if (highlightId) {
-      reelId = `highlight:${highlightId}`;
-    } else {
+  // `all` returns the whole reel. Otherwise exactly one item: the one named in the URL,
+  // or the one on screen (`visibleUrl`), or the first when neither is known.
+  function pickStoryItems(items, options) {
+    if (options.all) return items;
+    if (options.mediaId) return items.filter((item) => String(item.pk || item.id).split("_")[0] === options.mediaId);
+    const visible = fileNameOf(options.visibleUrl);
+    const match =
+      visible &&
+      items.find((item) => {
+        const candidates = (item.image_versions2 && item.image_versions2.candidates) || [];
+        return [...candidates, ...(item.video_versions || [])].some((candidate) => fileNameOf(candidate.url) === visible);
+      });
+    if (match) return [match];
+    // A picture on screen that is not in the reel is left to the on-page fallback.
+    return visible && !options.visibleIsVideo ? [] : items.slice(0, 1);
+  }
+
+  async function fetchStoryItems(options) {
+    const { username, highlightId } = options;
+    let reelId = highlightId ? `highlight:${highlightId}` : "";
+    if (!reelId) {
       // A user's story reel id is their numeric user id.
       const user = await fetchUserInfo(username);
       reelId = user && user.id;
     }
     if (!reelId) return [];
 
-    const data = await apiGet("/api/v1/feed/reels_media/", {
-      reel_ids: reelId,
-      media_id: mediaId || undefined
-    });
-
+    const mediaId = options.mediaId ? String(options.mediaId) : "";
+    const data = await apiGet("/api/v1/feed/reels_media/", { reel_ids: reelId, media_id: mediaId || undefined });
     const reel =
-      (Array.isArray(data && data.reels_media) && data.reels_media[0]) ||
-      (data && data.reels && data.reels[reelId]) ||
-      null;
+      (Array.isArray(data && data.reels_media) && data.reels_media[0]) || (data && data.reels && data.reels[reelId]) || null;
     const items = reel && Array.isArray(reel.items) ? reel.items : [];
-    const reelUser = (reel && reel.user) || null;
-    const wanted = !all && mediaId ? items.filter((item) => String(item.pk || item.id) === mediaId) : items;
-    const source = wanted.length ? wanted : items;
-
-    const normalized = [];
-    source.forEach((item) => {
-      normalized.push(
-        ...normalizeApiMedia(item, { fallbackUsername: (reelUser && reelUser.username) || username })
-      );
-    });
-    return normalized;
+    const fallbackUsername = (reel && reel.user && reel.user.username) || username;
+    return pickStoryItems(items, { ...options, mediaId }).flatMap((item) => normalizeApiMedia(item, { fallbackUsername }));
   }
 
   function buildMediaItem(input) {
-    const ext = extensionFromUrl(input.url, input.mediaType);
-    const filename = [
-      sanitizeFilenamePart(input.ownerUsername || "instagram"),
-      sanitizeFilenamePart(input.takenAt || Date.now()),
-      sanitizeFilenamePart(input.id || Date.now())
-    ].join("_") + "." + ext;
-
     return {
       id: String(input.id || Date.now()),
+      stableId: input.stableId !== false,
       ownerUsername: input.ownerUsername || "instagram",
       takenAt: input.takenAt || Math.floor(Date.now() / 1000),
-      mediaType: input.mediaType || (ext === "mp4" ? "video" : "image"),
+      mediaType: input.mediaType || "image",
       url: input.url,
-      filename,
       order: input.order || 1,
-      sourcePostId: input.sourcePostId || ""
+      sourcePostId: input.sourcePostId || "",
+      title: input.title || "",
+      previewUrls: input.previewUrls || []
     };
   }
 
   function shortcodeFromUrl(url) {
     try {
       const path = new URL(url, location.origin).pathname;
-      const match = path.match(/\/(?:p|reels?|tv)\/([^/?#]+)/);
+      const match = path.match(POST_LINK_RE);
       return match ? match[1] : null;
     } catch (error) {
       return null;
@@ -303,54 +318,47 @@
     return Array.from(unique.keys());
   }
 
-  function collectVisibleDomMedia() {
-    const candidates = Array.from(document.querySelectorAll("article video, article img, main video, main img"));
-    const viewportHeight = window.innerHeight || document.documentElement.clientHeight;
-    const viewportWidth = window.innerWidth || document.documentElement.clientWidth;
-    const items = [];
+  function isOnScreen(rect) {
+    return rect.bottom > 0 && rect.right > 0 && rect.top < window.innerHeight && rect.left < window.innerWidth;
+  }
 
-    candidates.forEach((node, index) => {
-      const rect = node.getBoundingClientRect();
-      const visible = rect.bottom > 0 && rect.right > 0 && rect.top < viewportHeight && rect.left < viewportWidth;
-      if (!visible || rect.width < 80 || rect.height < 80) return;
-      const url = node.currentSrc || node.src;
-      if (!url || url.startsWith("data:")) return;
-      const mediaType = node.tagName === "VIDEO" ? "video" : "image";
-      items.push(
-        buildMediaItem({
-          id: node.getAttribute(MEDIA_ID_ATTR) || index,
-          ownerUsername: usernameFromPath() || "instagram",
-          takenAt: Math.floor(Date.now() / 1000),
-          mediaType,
-          url,
-          order: index + 1
-        })
-      );
+  // Last resort: whatever the page has already drawn. A video that streams from memory
+  // has no address to download, so only its cover picture can be saved.
+  function itemFromNode(node, index, username) {
+    const isVideo = node.tagName === "VIDEO";
+    const source = node.currentSrc || node.src || "";
+    const streamed = isVideo && !/^https?:/.test(source);
+    const url = streamed ? node.getAttribute("poster") || "" : source;
+    if (!/^https?:/.test(url)) return null;
+    const mediaId = node.getAttribute(MEDIA_ID_ATTR);
+    return buildMediaItem({
+      id: mediaId || `${Date.now()}-${index + 1}`,
+      stableId: Boolean(mediaId) && !streamed,
+      ownerUsername: username || usernameFromPath() || "instagram",
+      mediaType: isVideo && !streamed ? "video" : "image",
+      url,
+      order: index + 1
     });
+  }
 
-    return dedupeByUrl(items);
+  function isAvatar(node) {
+    return node.tagName === "IMG" && /profile picture/i.test(node.alt || "");
+  }
+
+  function collectNodes(nodes, accept) {
+    const found = Array.from(nodes).filter((node) => {
+      const rect = node.getBoundingClientRect();
+      return rect.width >= 80 && rect.height >= 80 && !isAvatar(node) && (!accept || accept(rect));
+    });
+    return dedupeByUrl(found.map((node, index) => itemFromNode(node, index)).filter(Boolean));
+  }
+
+  function collectVisibleDomMedia() {
+    return collectNodes(document.querySelectorAll("article video, article img, main video, main img"), isOnScreen);
   }
 
   function collectDomMediaWithin(root) {
-    if (!root || !root.querySelectorAll) return [];
-    const nodes = Array.from(root.querySelectorAll("video, img"));
-    const items = nodes
-      .map((node, index) => {
-        const rect = node.getBoundingClientRect();
-        if (rect.width < 80 || rect.height < 80) return null;
-        const url = node.currentSrc || node.src;
-        if (!url || url.startsWith("data:")) return null;
-        return buildMediaItem({
-          id: node.getAttribute(MEDIA_ID_ATTR) || index,
-          ownerUsername: usernameFromPath() || "instagram",
-          takenAt: Math.floor(Date.now() / 1000),
-          mediaType: node.tagName === "VIDEO" ? "video" : "image",
-          url,
-          order: index + 1
-        });
-      })
-      .filter(Boolean);
-    return dedupeByUrl(items);
+    return root && root.querySelectorAll ? collectNodes(root.querySelectorAll("video, img")) : [];
   }
 
   function usernameFromPath() {
@@ -394,41 +402,37 @@
     return null;
   }
 
-  function collectVisibleStoryDomMedia(username) {
-    const candidates = Array.from(document.querySelectorAll("section video, section img, [role='dialog'] video, [role='dialog'] img, main video, main img, video, img"));
-    const viewportHeight = window.innerHeight || document.documentElement.clientHeight;
-    const viewportWidth = window.innerWidth || document.documentElement.clientWidth;
+  // The largest picture or video on screen in the story viewer.
+  function visibleStoryNode() {
     let best = null;
     let bestArea = 0;
-
-    candidates.forEach((node) => {
+    document.querySelectorAll("video, img").forEach((node) => {
       const rect = node.getBoundingClientRect();
-      const visible = rect.bottom > 0 && rect.right > 0 && rect.top < viewportHeight && rect.left < viewportWidth;
-      if (!visible || rect.width < 180 || rect.height < 180) return;
-      if (node.tagName === "IMG" && String(node.alt || "").toLowerCase().includes("profile picture")) return;
-      const area = rect.width * rect.height;
+      if (!isOnScreen(rect) || rect.width < 180 || rect.height < 180 || isAvatar(node)) return;
+      const width = Math.min(rect.right, window.innerWidth) - Math.max(rect.left, 0);
+      const height = Math.min(rect.bottom, window.innerHeight) - Math.max(rect.top, 0);
+      // A video sits on top of its own cover picture, so it wins a tie.
+      const area = width * height * (node.tagName === "VIDEO" ? 1.05 : 1);
       if (area > bestArea) {
         bestArea = area;
         best = node;
       }
     });
+    return best;
+  }
 
-    if (!best) return [];
-    const url =
-      best.tagName === "VIDEO"
-        ? best.currentSrc || best.src || best.getAttribute("poster") || ""
-        : best.currentSrc || best.src || "";
-    if (!url || url.startsWith("data:")) return [];
-    return [
-      buildMediaItem({
-        id: best.getAttribute(MEDIA_ID_ATTR) || `story-${Date.now()}`,
-        ownerUsername: username || usernameFromPath() || "instagram",
-        takenAt: Math.floor(Date.now() / 1000),
-        mediaType: best.tagName === "VIDEO" ? "video" : "image",
-        url,
-        order: 1
-      })
-    ];
+  function visibleStory() {
+    const node = visibleStoryNode();
+    if (!node) return { visibleUrl: "", visibleIsVideo: false };
+    const visibleIsVideo = node.tagName === "VIDEO";
+    const url = (visibleIsVideo && node.getAttribute("poster")) || node.currentSrc || node.src || "";
+    return { visibleUrl: /^https?:/.test(url) ? url : "", visibleIsVideo };
+  }
+
+  function collectVisibleStoryDomMedia(username) {
+    const node = visibleStoryNode();
+    const item = node && itemFromNode(node, 0, username);
+    return item ? [item] : [];
   }
 
   window.IgBulkMediaResolver = {
@@ -447,9 +451,10 @@
     mediaIdFromShortcode,
     normalizeApiMedia,
     parseStoryRoute,
-    sanitizeFilenamePart,
+    pickStoryItems,
     shortcodeFromMediaId,
     shortcodeFromUrl,
-    usernameFromPath
+    usernameFromPath,
+    visibleStory
   };
 })();

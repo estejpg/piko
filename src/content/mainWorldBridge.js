@@ -88,13 +88,15 @@
       let cursor = node[key];
       for (let depth = 0; cursor && depth < 24; depth += 1) {
         const props = cursor.memoizedProps || {};
+        // Named media fields first. A bare `id` could be a user or a comment, so it only
+        // counts when it is as long as a media id.
         const id =
-          props.id ||
-          props.postId ||
-          props.videoFBID ||
+          (props.media && props.media.pk) ||
           (props.post && props.post.id) ||
-          (props.media && props.media.pk);
-        if (id && /^\d+$/.test(String(id))) return String(id);
+          props.postId ||
+          (/^\d{18,}$/.test(String(props.id)) && props.id);
+        const digits = /^(\d+)(?:_\d+)?$/.exec(String(id || ""));
+        if (digits) return digits[1];
         cursor = cursor.return;
       }
     }

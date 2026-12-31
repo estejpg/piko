@@ -123,14 +123,12 @@
     const button = document.createElement("button");
     button.type = "button";
     button.className = "ig-bulk-tile-download ig-bulk-timeline-download";
-    button.title = "Download this post";
-    button.setAttribute("aria-label", "Download this Instagram post");
-    button.innerHTML = `${window.IgBulkIcons.icon("download")}<span>Save</span>`;
+    button.setAttribute("aria-label", "Save this post");
+    button.innerHTML = `${window.IgBulkIcons.icon("download")}<span class="ig-bulk-tip" aria-hidden="true">Save</span>`;
 
     button.addEventListener("click", (event) => {
       event.preventDefault();
       event.stopPropagation();
-      if (button.disabled || button.getAttribute("aria-disabled") === "true") return;
       onDownloadArticle(article, button);
     });
 

@@ -1,825 +1,101 @@
+/* Everything Piko draws on Instagram and YouTube. The theme follows the site (theme.js). */
 :root {
   --piko-page: #ffffff;
-  --piko-surface: #f8f8f8;
-  --piko-surface-glass: rgba(255, 255, 255, 0.88);
+  --piko-surface: #f2f2f2;
   --piko-text: #111111;
-  --piko-muted: rgba(0, 0, 0, 0.44);
-  --piko-faint: rgba(0, 0, 0, 0.06);
-  --piko-border: #ededed;
-  --piko-border-strong: #d9d9d9;
+  --piko-muted: #666666;
+  --piko-border: #e8e8e8;
+  --piko-track: rgba(0, 0, 0, 0.1);
   --piko-success: #287a3f;
-  --piko-warning: #956000;
+  --piko-warning: #8a5800;
   --piko-error: #b62d38;
-  --piko-shadow: 0 10px 36px rgba(0, 0, 0, 0.08);
-  --piko-shadow-small: 0 5px 18px rgba(0, 0, 0, 0.09);
+  --piko-shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 8px 28px rgba(0, 0, 0, 0.12);
   --piko-font: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --piko-fast: 180ms;
-  --piko-smooth: 260ms;
   --piko-ease: cubic-bezier(0.23, 1, 0.32, 1);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --piko-page: #0d0d0d;
-    --piko-surface: #171717;
-    --piko-surface-glass: rgba(13, 13, 13, 0.9);
-    --piko-text: #eeeeee;
-    --piko-muted: rgba(255, 255, 255, 0.46);
-    --piko-faint: rgba(255, 255, 255, 0.09);
-    --piko-border: #252525;
-    --piko-border-strong: #414141;
-    --piko-success: #63b47a;
-    --piko-warning: #d5a748;
-    --piko-error: #ef7a82;
-    --piko-shadow: 0 14px 40px rgba(0, 0, 0, 0.36);
-    --piko-shadow-small: 0 7px 22px rgba(0, 0, 0, 0.3);
-  }
-}
-
-html[dark],
-html[style*="color-scheme: dark"] {
-  --piko-page: #0d0d0d;
-  --piko-surface: #171717;
-  --piko-surface-glass: rgba(13, 13, 13, 0.9);
+html[data-piko-theme="dark"] {
+  --piko-page: #1a1a1a;
+  --piko-surface: #2b2b2b;
   --piko-text: #eeeeee;
-  --piko-muted: rgba(255, 255, 255, 0.46);
-  --piko-faint: rgba(255, 255, 255, 0.09);
-  --piko-border: #252525;
-  --piko-border-strong: #414141;
-  --piko-success: #63b47a;
-  --piko-warning: #d5a748;
-  --piko-error: #ef7a82;
-  --piko-shadow: 0 14px 40px rgba(0, 0, 0, 0.36);
-  --piko-shadow-small: 0 7px 22px rgba(0, 0, 0, 0.3);
+  --piko-muted: #a3a3a3;
+  --piko-border: #333333;
+  --piko-track: rgba(255, 255, 255, 0.14);
+  --piko-success: #6fc287;
+  --piko-warning: #dcae50;
+  --piko-error: #f28b92;
+  --piko-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 28px rgba(0, 0, 0, 0.4);
 }
 
-#ig-bulk-profile-menu,
-#ig-bulk-feed-button,
-#ig-bulk-youtube-control,
+/* --- Shared pieces ----------------------------------------------------------------- */
+
 .ig-bulk-bottom-menu,
-.ig-bulk-youtube-page-menu,
-.ig-bulk-youtube-card-controls,
-.ig-bulk-youtube-selection-dock,
 .ig-bulk-toast-host,
-.ig-bulk-toast,
 .ig-bulk-tile-download,
 .ig-bulk-tile-select,
-.ig-bulk-youtube-thumbnail-button,
-.ig-bulk-youtube-transcript-button,
-.ig-bulk-youtube-card-button,
-.ig-bulk-selection-bar {
+.ig-bulk-youtube-control,
+.ig-bulk-youtube-card-controls {
   box-sizing: border-box;
   color: var(--piko-text);
   font-family: var(--piko-font);
-  font-size: 12px;
-  font-weight: 450;
+  font-size: 13px;
+  font-weight: 500;
   letter-spacing: 0;
-  line-height: 1.2;
-  text-rendering: optimizeLegibility;
+  line-height: 1.3;
+  text-transform: none;
   -webkit-font-smoothing: antialiased;
 }
 
-#ig-bulk-profile-menu *,
-#ig-bulk-feed-button *,
-#ig-bulk-youtube-control *,
-.ig-bulk-bottom-menu *,
-.ig-bulk-youtube-page-menu *,
-.ig-bulk-youtube-card-controls *,
-.ig-bulk-youtube-selection-dock *,
-.ig-bulk-toast-host *,
-.ig-bulk-toast *,
-.ig-bulk-tile-download *,
-.ig-bulk-tile-select *,
-.ig-bulk-youtube-thumbnail-button *,
-.ig-bulk-youtube-transcript-button *,
-.ig-bulk-youtube-card-button *,
-.ig-bulk-selection-bar * {
+:is(.ig-bulk-bottom-menu, .ig-bulk-toast-host, .ig-bulk-tile-download, .ig-bulk-tile-select, .ig-bulk-youtube-control, .ig-bulk-youtube-card-controls) * {
   box-sizing: border-box;
   font-family: inherit;
   letter-spacing: inherit;
 }
 
-.ig-bulk-icon {
-  display: block;
-  width: 16px;
-  height: 16px;
-  flex: 0 0 auto;
-  /* Host pages (esp. Instagram) style raw svg/path fill — lock paint so glyphs
-     stay stroke-only and match the dock Current/download icon everywhere. */
-  fill: none !important;
-  stroke: currentColor !important;
-  stroke-width: 2px;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.ig-bulk-icon *,
-.ig-bulk-icon path {
-  fill: none !important;
-  stroke: currentColor !important;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.ig-bulk-icon.is-spinning {
-  animation: piko-spin 800ms linear infinite;
-}
-
-.ig-bulk-bottom-menu {
-  position: fixed;
-  z-index: 2147483000;
-  left: 50%;
-  bottom: max(18px, env(safe-area-inset-bottom));
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-height: 46px;
-  padding: 4px;
-  border: 1px solid var(--piko-faint);
-  border-radius: 999px;
-  background: var(--piko-surface-glass);
-  box-shadow: var(--piko-shadow);
-  backdrop-filter: blur(18px) saturate(1.1);
-  -webkit-backdrop-filter: blur(18px) saturate(1.1);
-  opacity: 1;
-  transform: translateX(-50%) translateY(0) scale(1);
-  transform-origin: 50% 100%;
-  transition:
-    opacity var(--piko-fast) ease,
-    transform var(--piko-smooth) var(--piko-ease);
-  animation: piko-menu-enter 340ms var(--piko-ease) both;
-}
-
-.ig-bulk-bottom-menu.is-suppressed {
-  opacity: 0;
-  pointer-events: none;
-  transform: translateX(-50%) translateY(8px) scale(0.985);
-}
-
-.ig-bulk-bottom-menu__rail {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-}
-
-.ig-bulk-icon-button,
+:is(.ig-bulk-bottom-menu, .ig-bulk-toast-host, .ig-bulk-youtube-control, .ig-bulk-youtube-card-controls) button,
 .ig-bulk-tile-download,
-.ig-bulk-tile-select,
-.ig-bulk-youtube-thumbnail-button,
-.ig-bulk-youtube-transcript-button,
-.ig-bulk-youtube-card-button,
-.ig-bulk-youtube-selection-dock button,
-.ig-bulk-selection-bar button {
+.ig-bulk-tile-select {
   appearance: none;
-  -webkit-appearance: none;
+  margin: 0;
   border: 0;
-  color: inherit;
   cursor: pointer;
   outline: none;
   transition:
-    opacity var(--piko-fast) ease,
-    color var(--piko-fast) ease,
-    background-color var(--piko-fast) ease,
-    border-color var(--piko-fast) ease,
-    transform var(--piko-fast) var(--piko-ease);
+    background-color 140ms ease,
+    color 140ms ease,
+    transform 140ms var(--piko-ease);
 }
 
-.ig-bulk-icon-button {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  padding: 0;
-  border-radius: 999px;
-  background: transparent;
-}
-
-.ig-bulk-icon-button > span {
-  position: absolute;
-  left: 50%;
-  bottom: calc(100% + 9px);
-  width: max-content;
-  max-width: 150px;
-  padding: 4px 7px;
-  border: 1px solid var(--piko-border);
-  border-radius: 5px;
-  background: var(--piko-page);
-  box-shadow: var(--piko-shadow-small);
-  color: var(--piko-muted);
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 1;
-  opacity: 0;
-  pointer-events: none;
-  transform: translateX(-50%) translateY(3px);
-  transition:
-    opacity var(--piko-fast) ease,
-    transform var(--piko-fast) var(--piko-ease);
-  white-space: nowrap;
-}
-
-.ig-bulk-icon-button:hover,
-.ig-bulk-icon-button:focus-visible {
-  background: var(--piko-surface);
-}
-
-.ig-bulk-icon-button:hover > span,
-.ig-bulk-icon-button:focus-visible > span {
-  opacity: 1;
-  transform: translateX(-50%) translateY(0);
-}
-
-.ig-bulk-icon-button:active {
-  transform: scale(0.93);
-}
-
-.ig-bulk-icon-button.is-active {
-  background: var(--piko-text);
-  color: var(--piko-page);
-}
-
-.ig-bulk-bottom-menu__status {
-  width: 0;
-  max-width: 0;
-  padding: 0;
-  overflow: hidden;
-  border-left: 0 solid var(--piko-border);
-  color: var(--piko-muted);
-  font-size: 11px;
-  font-weight: 500;
-  opacity: 0;
-  text-overflow: ellipsis;
-  transition:
-    width var(--piko-smooth) var(--piko-ease),
-    max-width var(--piko-smooth) var(--piko-ease),
-    padding var(--piko-smooth) var(--piko-ease),
-    opacity var(--piko-fast) ease;
-  white-space: nowrap;
-}
-
-.ig-bulk-bottom-menu__status.has-message {
-  width: auto;
-  max-width: 122px;
-  padding: 0 10px 0 8px;
-  border-left-width: 1px;
-  opacity: 1;
-}
-
-.ig-bulk-youtube-page-menu {
-  display: none;
-  /* Scroll reveal owns the motion; skip the one-shot mount enter animation. */
-  animation: none;
-}
-
-.ig-bulk-youtube-page-menu.is-route-visible {
-  display: flex;
-  visibility: visible;
-  opacity: 1;
-  transform: translateX(-50%) translateY(0) scale(1);
-  transition:
-    opacity 380ms var(--piko-ease),
-    transform 480ms var(--piko-ease),
-    visibility 0s linear;
-}
-
-/* Watch pages keep the bottom rail hidden until Thumbnail/Transcript leave the upper band. */
-.ig-bulk-youtube-page-menu.is-route-visible.is-watch-deferred {
-  opacity: 0;
-  pointer-events: none;
-  transform: translateX(-50%) translateY(22px) scale(0.94);
-}
-
-.ig-bulk-youtube-page-menu.is-route-visible.is-watch-revealing {
-  animation: piko-watch-rail-enter 480ms var(--piko-ease) both;
-}
-
-/* Selection mode swaps to the preview dock. Must beat .is-route-visible's opacity:1
-   (same specificity otherwise — later rule was keeping Select/Settings visible). */
-.ig-bulk-youtube-page-menu.is-route-visible.is-suppressed {
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
-  transform: translateX(-50%) translateY(8px) scale(0.985);
-  animation: none;
-}
-
-.ig-bulk-tile,
-.ig-bulk-timeline-media,
-.ig-bulk-youtube-card {
-  position: relative !important;
-}
-
-.ig-bulk-tile-download {
-  position: absolute;
-  z-index: 2147483640;
-  top: 9px;
-  right: 9px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0;
-  width: 34px;
-  height: 34px;
-  padding: 0;
-  border: 1px solid rgba(0, 0, 0, 0.08);
-  border-radius: 999px;
-  /* Keep the button chrome slightly soft via background alpha — never opacity on
-     the whole control. Element opacity let Instagram's Reel/Clip corner badge
-     (a squircle) show through and look like part of the Save glyph. */
-  background: rgba(255, 255, 255, 0.96);
-  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.14);
-  color: #111;
-  opacity: 1;
-  pointer-events: auto;
-  transform: translateY(0);
-}
-
-/* Cover Instagram media-type badges that share the top-right corner. */
-.ig-bulk-tile:has(> .ig-bulk-tile-download) > div:has(svg[aria-label="Reel"]),
-.ig-bulk-tile:has(> .ig-bulk-tile-download) > div:has(svg[aria-label="Clip"]),
-.ig-bulk-tile:has(> .ig-bulk-tile-download) > div:has(svg[aria-label="Carousel"]) {
-  opacity: 0 !important;
-  pointer-events: none !important;
-}
-
-.ig-bulk-tile-download span {
-  position: absolute;
-  right: 0;
-  top: calc(100% + 6px);
-  width: max-content;
-  padding: 4px 7px;
-  border-radius: 5px;
-  background: #111;
-  color: #fff;
-  font-size: 11px;
-  font-weight: 560;
-  opacity: 0;
-  pointer-events: none;
-  transform: translateY(-2px);
-  transition:
-    opacity var(--piko-fast) ease,
-    transform var(--piko-fast) var(--piko-ease);
-}
-
-.ig-bulk-tile-download:hover,
+:is(.ig-bulk-bottom-menu, .ig-bulk-toast-host, .ig-bulk-youtube-control, .ig-bulk-youtube-card-controls) button:focus-visible,
 .ig-bulk-tile-download:focus-visible,
-.ig-bulk-tile:focus-within .ig-bulk-tile-download {
-  opacity: 1;
-  transform: translateY(-1px);
+.ig-bulk-tile-select:focus-visible {
+  outline: 2px solid var(--piko-text);
+  outline-offset: 2px;
 }
 
-.ig-bulk-tile-download:hover span,
-.ig-bulk-tile-download:focus-visible span {
-  opacity: 1;
-  transform: translateY(0);
+:is(.ig-bulk-bottom-menu, .ig-bulk-toast-host, .ig-bulk-youtube-control, .ig-bulk-youtube-card-controls) button:active,
+.ig-bulk-tile-download:active,
+.ig-bulk-tile-select:active {
+  transform: scale(0.97);
 }
 
-.ig-bulk-tile-download:active {
-  transform: scale(0.95);
-}
-
-.ig-bulk-timeline-download--overlay {
-  top: 12px;
-  right: 12px;
-}
-
-.ig-bulk-timeline-media {
-  isolation: isolate;
-  overflow: visible !important;
-}
-
-.ig-bulk-timeline-download--modal {
-  z-index: 2147483646;
-}
-
-.ig-bulk-tile-select {
-  position: absolute;
-  z-index: 13;
-  top: 9px;
-  left: 9px;
-  display: grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  border: 1px solid rgba(255, 255, 255, 0.75);
-  border-radius: 999px;
-  background: rgba(0, 0, 0, 0.42);
-  box-shadow: 0 3px 14px rgba(0, 0, 0, 0.16);
-  color: #fff;
-}
-
-.ig-bulk-tile-select > span {
-  width: 12px;
-  height: 12px;
-  border: 1.5px solid currentColor;
-  border-radius: 999px;
-}
-
-.ig-bulk-tile-select.is-selected {
-  background: #fff;
-  color: #111;
-}
-
-.ig-bulk-tile--selected::after,
-.ig-bulk-youtube-card--selected::after {
-  content: "";
-  position: absolute;
-  z-index: 10;
-  inset: 3px;
-  border: 2px solid #fff;
-  border-radius: 8px;
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.72);
-  pointer-events: none;
-}
-
-.ig-bulk-selection-bar,
-.ig-bulk-youtube-selection-dock {
-  visibility: hidden;
-  max-width: min(calc(100vw - 24px), 650px);
-  min-height: 50px;
-  padding: 5px;
-  opacity: 0;
-  pointer-events: none;
-  transform: translateX(-50%) translateY(10px) scale(0.985);
-}
-
-.ig-bulk-selection-bar.is-visible,
-.ig-bulk-youtube-selection-dock.is-visible {
-  visibility: visible;
-  opacity: 1;
-  pointer-events: auto;
-  transform: translateX(-50%) translateY(0) scale(1);
-}
-
-/* Sit above the page Select/Settings rail if both briefly coexist during a transition. */
-.ig-bulk-youtube-selection-dock.is-visible {
-  z-index: 2147483001;
-}
-
-.ig-bulk-selection-bar__previews,
-.ig-bulk-youtube-selection-dock__previews {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  padding-left: 2px;
-}
-
-.ig-bulk-selection-bar__previews:empty,
-.ig-bulk-youtube-selection-dock__previews:empty {
-  display: none;
-}
-
-.ig-bulk-selection-bar__previews img,
-.ig-bulk-youtube-selection-dock__previews img,
-.ig-bulk-selection-bar__more,
-.ig-bulk-youtube-selection-dock__more {
+/* Instagram styles bare svg shapes, so the paint is locked. */
+.ig-bulk-icon {
   display: block;
-  width: 30px;
-  height: 30px;
-  margin-left: -5px;
-  border: 2px solid var(--piko-page);
-  border-radius: 999px;
-  background: var(--piko-surface);
-  object-fit: cover;
+  flex: none;
+  width: 18px;
+  height: 18px;
 }
 
-.ig-bulk-selection-bar__previews img:first-child,
-.ig-bulk-youtube-selection-dock__previews img:first-child {
-  margin-left: 0;
+.ig-bulk-icon,
+.ig-bulk-icon * {
+  fill: none !important;
+  stroke: currentColor !important;
+  stroke-width: 1.8px;
 }
 
-.ig-bulk-selection-bar__more,
-.ig-bulk-youtube-selection-dock__more {
-  display: grid;
-  place-items: center;
-  color: var(--piko-muted);
-  font-size: 9px;
-  font-weight: 600;
-}
-
-.ig-bulk-selection-bar__meta,
-.ig-bulk-youtube-selection-dock__meta {
-  display: grid;
-  min-width: 76px;
-  padding: 0 8px;
-}
-
-.ig-bulk-selection-bar__count,
-.ig-bulk-youtube-selection-dock__count,
-.ig-bulk-selection-bar__progress,
-.ig-bulk-youtube-selection-dock__progress {
-  overflow: hidden;
-  color: var(--piko-muted);
-  font-size: 11px;
-  font-weight: 500;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* Higher specificity than `.ig-bulk-selection-bar button { color: inherit }` so the
-   filled download pill keeps light foreground text on the dark background. */
-.ig-bulk-selection-bar button.ig-bulk-selection-bar__download,
-.ig-bulk-youtube-selection-dock button.ig-bulk-youtube-selection-dock__download {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 36px;
-  padding: 0 12px;
-  border-radius: 999px;
-  background: var(--piko-text);
-  color: var(--piko-page);
-  font-size: 11px;
-  font-weight: 560;
-}
-
-.ig-bulk-selection-bar button.ig-bulk-selection-bar__download .ig-bulk-icon,
-.ig-bulk-youtube-selection-dock button.ig-bulk-youtube-selection-dock__download .ig-bulk-icon {
-  color: inherit;
-  stroke: currentColor;
-}
-
-.ig-bulk-selection-bar__clear,
-.ig-bulk-youtube-selection-dock__clear {
-  height: 36px;
-  padding: 0 9px;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--piko-muted);
-  font-size: 11px;
-  font-weight: 500;
-}
-
-.ig-bulk-selection-bar__done,
-.ig-bulk-youtube-selection-dock__done {
-  display: grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  padding: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--piko-muted);
-}
-
-.ig-bulk-selection-bar__clear:hover,
-.ig-bulk-selection-bar__clear:focus-visible,
-.ig-bulk-selection-bar__done:hover,
-.ig-bulk-selection-bar__done:focus-visible,
-.ig-bulk-youtube-selection-dock__clear:hover,
-.ig-bulk-youtube-selection-dock__clear:focus-visible,
-.ig-bulk-youtube-selection-dock__done:hover,
-.ig-bulk-youtube-selection-dock__done:focus-visible {
-  background: var(--piko-surface);
-  color: var(--piko-text);
-}
-
-.ig-bulk-selection-bar button:disabled,
-.ig-bulk-youtube-selection-dock button:disabled,
-.ig-bulk-youtube-control button:disabled {
-  cursor: default;
-  opacity: 0.42;
-}
-
-.ig-bulk-youtube-control {
-  z-index: 2147482990;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin-left: 8px;
-}
-
-.ig-bulk-youtube-thumbnail-button,
-.ig-bulk-youtube-transcript-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  height: 36px;
-  padding: 0 13px;
-  border-radius: 999px;
-  background: var(--piko-surface);
-  color: var(--piko-text);
-  font-size: 13px;
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-.ig-bulk-youtube-thumbnail-button:hover,
-.ig-bulk-youtube-thumbnail-button:focus-visible,
-.ig-bulk-youtube-transcript-button:hover,
-.ig-bulk-youtube-transcript-button:focus-visible {
-  background: var(--piko-border);
-}
-
-.ig-bulk-youtube-card {
-  overflow: visible !important;
-}
-
-.ig-bulk-youtube-card-controls {
-  position: absolute;
-  z-index: 2147482000;
-  top: 7px;
-  right: 7px;
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  /* Avoid element opacity so underlying YouTube chrome cannot bleed through. */
-  opacity: 1;
-  pointer-events: auto;
-  transition: transform var(--piko-fast) var(--piko-ease);
-}
-
-.ig-bulk-youtube-card-controls:hover,
-.ig-bulk-youtube-card-controls:focus-within {
-  transform: translateY(-1px);
-}
-
-.ig-bulk-youtube-card-button {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  border: 1px solid rgba(0, 0, 0, 0.08);
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.9);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.14);
-  color: #111;
-}
-
-.ig-bulk-youtube-card-controls:hover .ig-bulk-youtube-card-button,
-.ig-bulk-youtube-card-controls:focus-within .ig-bulk-youtube-card-button {
-  background: rgba(255, 255, 255, 0.96);
-}
-
-.ig-bulk-youtube-card-button > span:not([aria-hidden]) {
-  position: absolute;
-  right: 0;
-  top: calc(100% + 6px);
-  width: max-content;
-  padding: 4px 7px;
-  border-radius: 5px;
-  background: #111;
-  color: #fff;
-  font-size: 10px;
-  opacity: 0;
-  pointer-events: none;
-  transform: translateY(-2px);
-  transition:
-    opacity var(--piko-fast) ease,
-    transform var(--piko-fast) var(--piko-ease);
-}
-
-.ig-bulk-youtube-card-button:hover > span:not([aria-hidden]),
-.ig-bulk-youtube-card-button:focus-visible > span:not([aria-hidden]) {
-  opacity: 1;
-  transform: translateY(0);
-}
-
-.ig-bulk-youtube-card-select {
-  display: none;
-  border-color: rgba(255, 255, 255, 0.72);
-  background: rgba(0, 0, 0, 0.5);
-  color: #fff;
-}
-
-.ig-bulk-youtube-card-controls.is-selection-mode .ig-bulk-youtube-card-select {
-  display: grid;
-}
-
-.ig-bulk-youtube-card-select > span {
-  width: 12px;
-  height: 12px;
-  border: 1.5px solid currentColor;
-  border-radius: 999px;
-}
-
-.ig-bulk-youtube-card-select.is-selected {
-  background: #fff;
-  color: #111;
-}
-
-.ig-bulk-toast-host {
-  position: fixed;
-  z-index: 2147483646;
-  left: 50%;
-  bottom: max(76px, calc(env(safe-area-inset-bottom) + 76px));
-  display: grid;
-  justify-items: center;
-  gap: 7px;
-  width: min(calc(100vw - 24px), 430px);
-  pointer-events: none;
-  transform: translateX(-50%);
-}
-
-.ig-bulk-toast {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  max-width: 100%;
-  min-height: 38px;
-  padding: 6px 11px;
-  border: 1px solid var(--piko-border);
-  border-radius: 999px;
-  background: var(--piko-surface-glass);
-  box-shadow: var(--piko-shadow-small);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
-  opacity: 0;
-  overflow: hidden;
-  transform: translateY(5px) scale(0.985);
-  transition:
-    opacity var(--piko-fast) ease,
-    transform var(--piko-fast) var(--piko-ease);
-}
-
-.ig-bulk-toast.is-visible {
-  opacity: 1;
-  transform: translateY(0) scale(1);
-}
-
-.ig-bulk-toast.is-leaving {
-  opacity: 0;
-  transform: translateY(3px) scale(0.99);
-}
-
-.ig-bulk-toast__icon {
-  display: grid;
-  place-items: center;
-  flex: 0 0 auto;
-  color: var(--piko-muted);
-}
-
-.ig-bulk-toast--success .ig-bulk-toast__icon {
-  color: var(--piko-success);
-}
-
-.ig-bulk-toast--warning .ig-bulk-toast__icon {
-  color: var(--piko-warning);
-}
-
-.ig-bulk-toast--error .ig-bulk-toast__icon {
-  color: var(--piko-error);
-}
-
-.ig-bulk-toast--health .ig-bulk-toast__icon {
-  color: var(--piko-warning);
-}
-
-.ig-bulk-toast__body {
-  display: grid;
-  min-width: 0;
-}
-
-.ig-bulk-toast__title,
-.ig-bulk-toast__detail {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.ig-bulk-toast__title {
-  color: var(--piko-text);
-  font-size: 11px;
-  font-weight: 560;
-}
-
-.ig-bulk-toast__detail {
-  max-width: 290px;
-  margin-top: 1px;
-  color: var(--piko-muted);
-  font-size: 10px;
-}
-
-.ig-bulk-toast__progress {
-  width: 100%;
-  height: 2px;
-  margin-top: 4px;
-  overflow: hidden;
-  border-radius: 999px;
-  background: var(--piko-faint);
-}
-
-.ig-bulk-toast__progress span {
-  display: block;
-  width: 100%;
-  height: 100%;
-  border-radius: inherit;
-  background: currentColor;
-  transform: scaleX(0);
-  transform-origin: left;
-  transition: transform var(--piko-smooth) var(--piko-ease);
-}
-
-.is-loading {
-  cursor: progress !important;
-}
-
-.is-loading .ig-bulk-icon {
-  animation: piko-pulse 900ms ease-in-out infinite;
+.ig-bulk-icon.is-spinning {
+  animation: piko-spin 700ms linear infinite;
 }
 
 @keyframes piko-spin {
@@ -828,105 +104,582 @@ html[style*="color-scheme: dark"] {
   }
 }
 
-@keyframes piko-pulse {
-  50% {
-    opacity: 0.4;
-    transform: scale(0.9);
-  }
+/* A small name for icon-only buttons. It waits a moment on hover, never on focus. */
+.ig-bulk-tip {
+  position: absolute;
+  z-index: 1;
+  bottom: calc(100% + 10px);
+  left: 50%;
+  width: max-content;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: #111111;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-50%);
+  transition: opacity 100ms ease;
+  white-space: nowrap;
 }
 
-@keyframes piko-menu-enter {
-  from {
-    opacity: 0;
-    transform: translateX(-50%) translateY(8px) scale(0.985);
-  }
+html[data-piko-theme="dark"] .ig-bulk-tip {
+  background: #eeeeee;
+  color: #111111;
 }
 
-@keyframes piko-watch-rail-enter {
-  0% {
-    opacity: 0;
-    transform: translateX(-50%) translateY(24px) scale(0.92);
-  }
-  60% {
+:focus-visible > .ig-bulk-tip {
+  opacity: 1;
+  transition: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  button:hover > .ig-bulk-tip {
     opacity: 1;
-    transform: translateX(-50%) translateY(-2px) scale(1.01);
-  }
-  100% {
-    opacity: 1;
-    transform: translateX(-50%) translateY(0) scale(1);
+    transition-delay: 250ms;
   }
 }
 
-@media (max-width: 680px) {
-  .ig-bulk-bottom-menu {
-    bottom: max(10px, env(safe-area-inset-bottom));
+.ig-bulk-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* --- The bar at the bottom --------------------------------------------------------- */
+
+.ig-bulk-bottom-menu {
+  position: fixed;
+  z-index: 2147483000;
+  bottom: max(18px, env(safe-area-inset-bottom));
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--piko-border);
+  border-radius: 999px;
+  background: var(--piko-page);
+  box-shadow: var(--piko-shadow);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-50%) translateY(8px);
+  visibility: hidden;
+  /* Leaving is quicker than arriving. */
+  transition:
+    opacity 120ms ease,
+    transform 140ms var(--piko-ease),
+    visibility 0s 140ms;
+}
+
+.ig-bulk-bottom-menu.is-visible {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateX(-50%) translateY(0);
+  visibility: visible;
+  transition:
+    opacity 180ms ease,
+    transform 220ms var(--piko-ease),
+    visibility 0s;
+}
+
+.ig-bulk-bottom-menu.is-instant {
+  transition: none;
+}
+
+.ig-bulk-bottom-menu .ig-bulk-icon-button {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--piko-text);
+}
+
+.ig-bulk-bottom-menu .ig-bulk-icon-button.is-active {
+  background: var(--piko-text);
+  color: var(--piko-page);
+}
+
+/* --- Select mode ------------------------------------------------------------------- */
+
+.ig-bulk-selection-bar {
+  max-width: calc(100vw - 24px);
+  gap: 6px;
+}
+
+.ig-bulk-selection-bar__previews {
+  display: flex;
+  padding-left: 2px;
+}
+
+.ig-bulk-selection-bar__previews:empty {
+  display: none;
+}
+
+.ig-bulk-selection-bar__previews > * {
+  width: 32px;
+  height: 32px;
+  border: 2px solid var(--piko-page);
+  border-radius: 8px;
+  background: var(--piko-surface);
+  object-fit: cover;
+}
+
+.ig-bulk-selection-bar__previews > * + * {
+  margin-left: -10px;
+}
+
+.ig-bulk-selection-bar__previews span {
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+}
+
+.ig-bulk-selection-bar__count {
+  min-width: 76px;
+  padding: 0 8px;
+  color: var(--piko-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ig-bulk-selection-bar button.ig-bulk-selection-bar__download,
+.ig-bulk-selection-bar button.ig-bulk-selection-bar__clear {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 40px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--piko-text);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.ig-bulk-selection-bar button.ig-bulk-selection-bar__download {
+  background: var(--piko-text);
+  color: var(--piko-page);
+}
+
+.ig-bulk-selection-bar button:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+
+/* --- Buttons on pictures ----------------------------------------------------------- */
+
+.ig-bulk-tile,
+.ig-bulk-youtube-card {
+  position: relative !important;
+}
+
+/* Keeps Piko's buttons from showing through Instagram's own dialogs. */
+.ig-bulk-tile {
+  isolation: isolate;
+}
+
+.ig-bulk-tile-download,
+.ig-bulk-tile-select,
+.ig-bulk-youtube-card-controls .ig-bulk-youtube-card-button {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 999px;
+  /* Solid, so nothing beneath shows through. */
+  background: #ffffff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.06), 0 2px 10px rgba(0, 0, 0, 0.18);
+  color: #111111;
+}
+
+.ig-bulk-tile-download,
+.ig-bulk-tile-select {
+  position: absolute;
+  z-index: 13;
+  top: 10px;
+  right: 10px;
+}
+
+.ig-bulk-tile-select {
+  right: auto;
+  left: 10px;
+}
+
+/* On a picture the name drops below its button and stays inside the edge. */
+.ig-bulk-tile-download .ig-bulk-tip,
+.ig-bulk-youtube-card-controls .ig-bulk-tip {
+  top: calc(100% + 6px);
+  right: 0;
+  bottom: auto;
+  left: auto;
+  background: #111111;
+  color: #ffffff;
+  transform: none;
+}
+
+/* Instagram puts its own badge in the same corner. */
+.ig-bulk-tile:has(> .ig-bulk-tile-download) > div:has(svg:is([aria-label="Reel"], [aria-label="Clip"], [aria-label="Carousel"])) {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+.ig-bulk-timeline-media {
+  overflow: visible !important;
+}
+
+.ig-bulk-timeline-download--overlay {
+  top: 12px;
+  right: 12px;
+}
+
+.ig-bulk-tile-select[aria-pressed="false"],
+.ig-bulk-youtube-card-controls .ig-bulk-youtube-card-select[aria-pressed="false"] {
+  background: rgba(0, 0, 0, 0.45);
+  box-shadow: inset 0 0 0 2px #ffffff;
+}
+
+.ig-bulk-tile-select[aria-pressed="false"] .ig-bulk-icon,
+.ig-bulk-youtube-card-select[aria-pressed="false"] .ig-bulk-icon {
+  opacity: 0;
+}
+
+/* Light and dark together, so the ring reads on any picture and any page. */
+.ig-bulk-tile--selected::after,
+.ig-bulk-youtube-card--selected::after {
+  content: "";
+  position: absolute;
+  z-index: 10;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 3px var(--piko-text), inset 0 0 0 5px var(--piko-page);
+  pointer-events: none;
+}
+
+/* --- YouTube ----------------------------------------------------------------------- */
+
+/* One level above YouTube's hover preview, and still below its header and dialogs.
+   The top left is the one corner YouTube leaves free: mute, captions and Watch later sit
+   on the right. */
+.ig-bulk-youtube-card-controls {
+  position: absolute;
+  z-index: 2;
+  top: 8px;
+  left: 8px;
+  display: flex;
+  flex-direction: row-reverse;
+  gap: 6px;
+}
+
+/* Search results are in a layer of their own that the preview would cover whole. */
+ytd-search {
+  z-index: auto !important;
+}
+
+.ig-bulk-youtube-card-controls .ig-bulk-tip {
+  right: auto;
+  left: 0;
+}
+
+.ig-bulk-youtube-card-controls:not(.is-selection-mode) .ig-bulk-youtube-card-select {
+  display: none;
+}
+
+.ig-bulk-youtube-control {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  margin-left: 8px;
+}
+
+.ig-bulk-youtube-control .ig-bulk-youtube-action {
+  --native-hover: rgba(0, 0, 0, 0.1);
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: var(--native-height, 40px);
+  padding: 0 16px 0 12px;
+  border-radius: var(--native-radius, 20px);
+  background: var(--native-background, rgba(0, 0, 0, 0.05));
+  color: var(--native-color, #0f0f0f);
+  font-family: var(--native-font, Roboto, Arial, sans-serif);
+  font-size: var(--native-size, 14px);
+  font-weight: var(--native-weight, 500);
+  line-height: 1;
+  white-space: nowrap;
+}
+
+html[data-piko-theme="dark"] .ig-bulk-youtube-control .ig-bulk-youtube-action {
+  --native-hover: rgba(255, 255, 255, 0.2);
+}
+
+.ig-bulk-youtube-action .ig-bulk-icon {
+  width: 24px;
+  height: 24px;
+}
+
+.ig-bulk-youtube-control:not(.is-compact) .ig-bulk-tip,
+.ig-bulk-youtube-control[data-layout="row"] [data-action="screenshot"],
+.ig-bulk-youtube-control[data-layout="column"] [data-action="transcript"],
+.ig-bulk-youtube-control.is-compact .ig-bulk-youtube-action__label {
+  display: none;
+}
+
+.ig-bulk-youtube-control:is(.is-compact, [data-layout="column"]) .ig-bulk-youtube-action {
+  width: var(--native-height, 40px);
+  padding: 0;
+}
+
+/* Beside a Short, each button has its name underneath like YouTube's. */
+.ig-bulk-youtube-control[data-layout="column"] {
+  flex-direction: column;
+  gap: 30px;
+  margin: 0 0 30px;
+}
+
+.ig-bulk-youtube-control[data-layout="column"] .ig-bulk-youtube-action__label {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 50%;
+  color: var(--piko-text);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 16px;
+  transform: translateX(-50%);
+}
+
+/* A short window has no room above YouTube's buttons, so Piko's go beside them. */
+@media (max-height: 700px) {
+  reel-action-bar-view-model:has(> .ig-bulk-youtube-control) {
+    position: relative;
   }
 
-  .ig-bulk-icon-button {
-    width: 34px;
-    height: 34px;
+  .ig-bulk-youtube-control[data-layout="column"] {
+    position: absolute;
+    top: 0;
+    left: calc(100% + 12px);
+    margin: 0;
+  }
+}
+
+/* The player's own buttons set their size, so this only places the icon and the name. */
+.ytp-right-controls .ig-bulk-player-button.ytp-button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+  vertical-align: top;
+}
+
+.ytp-right-controls .ig-bulk-player-button .ig-bulk-icon {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+}
+
+.ig-bulk-player-tip {
+  position: absolute;
+  z-index: 1002;
+  padding: 5px 9px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.3);
+  color: #ffffff;
+  font: 500 13px/15px Roboto, Arial, sans-serif;
+  pointer-events: none;
+  text-shadow: 0 0 2px rgba(0, 0, 0, 0.5);
+  transform: translate(-50%, -100%);
+  white-space: nowrap;
+}
+
+.is-loading {
+  cursor: progress !important;
+}
+
+/* --- Messages ---------------------------------------------------------------------- */
+
+.ig-bulk-toast-host {
+  position: fixed;
+  z-index: 2147483646;
+  bottom: max(80px, calc(env(safe-area-inset-bottom) + 80px));
+  left: 50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: min(calc(100vw - 24px), 420px);
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+
+.ig-bulk-toast {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 100%;
+  min-height: 48px;
+  padding: 8px 8px 8px 14px;
+  border: 1px solid var(--piko-border);
+  border-radius: 14px;
+  background: var(--piko-page);
+  box-shadow: var(--piko-shadow);
+  opacity: 0;
+  overflow: hidden;
+  pointer-events: auto;
+  transform: translateY(8px);
+  transition:
+    opacity 120ms ease,
+    transform 140ms var(--piko-ease);
+}
+
+.ig-bulk-toast.is-visible {
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity 180ms ease,
+    transform 220ms var(--piko-ease);
+}
+
+.ig-bulk-toast[data-tone="progress"] {
+  width: 300px;
+}
+
+.ig-bulk-toast [hidden] {
+  display: none;
+}
+
+.ig-bulk-toast__icon {
+  flex: none;
+  color: var(--piko-muted);
+}
+
+.ig-bulk-toast[data-tone="success"] .ig-bulk-toast__icon {
+  color: var(--piko-success);
+}
+
+.ig-bulk-toast[data-tone="warning"] .ig-bulk-toast__icon {
+  color: var(--piko-warning);
+}
+
+.ig-bulk-toast[data-tone="error"] .ig-bulk-toast__icon {
+  color: var(--piko-error);
+}
+
+.ig-bulk-toast__body {
+  flex: 1;
+  min-width: 0;
+  padding-right: 6px;
+}
+
+.ig-bulk-toast__title {
+  color: var(--piko-text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.ig-bulk-toast__detail {
+  margin-top: 1px;
+  color: var(--piko-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+.ig-bulk-toast button.ig-bulk-toast__action {
+  flex: none;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: var(--piko-surface);
+  color: var(--piko-text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.ig-bulk-toast__progress {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 2px;
+  background: var(--piko-track);
+}
+
+.ig-bulk-toast__progress span {
+  display: block;
+  height: 100%;
+  background: var(--piko-text);
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 200ms linear;
+}
+
+/* --- Pointer, small screens, reduced motion ---------------------------------------- */
+
+@media (hover: hover) and (pointer: fine) {
+  .ig-bulk-bottom-menu .ig-bulk-icon-button:not(.is-active):hover,
+  .ig-bulk-selection-bar button.ig-bulk-selection-bar__clear:not(:disabled):hover {
+    background: var(--piko-surface);
   }
 
-  .ig-bulk-bottom-menu__status.has-message {
+  .ig-bulk-selection-bar button.ig-bulk-selection-bar__download:not(:disabled):hover {
+    background: color-mix(in srgb, var(--piko-text) 86%, var(--piko-page));
+  }
+
+  .ig-bulk-toast button.ig-bulk-toast__action:hover {
+    background: color-mix(in srgb, var(--piko-surface) 88%, var(--piko-text));
+  }
+
+  .ig-bulk-youtube-control .ig-bulk-youtube-action:hover {
+    background: var(--native-hover);
+  }
+
+  .ig-bulk-tile-download:hover,
+  .ig-bulk-youtube-card-controls .ig-bulk-youtube-card-button:not([aria-pressed="false"]):hover {
+    background: #ebebeb;
+  }
+}
+
+@media (max-width: 560px) {
+  .ig-bulk-selection-bar__previews,
+  .ig-bulk-selection-bar__download span {
     display: none;
-  }
-
-  .ig-bulk-selection-bar,
-  .ig-bulk-youtube-selection-dock {
-    max-width: calc(100vw - 14px);
-  }
-
-  .ig-bulk-selection-bar__previews img:nth-of-type(n + 4),
-  .ig-bulk-youtube-selection-dock__previews img:nth-of-type(n + 4) {
-    display: none;
-  }
-
-  .ig-bulk-selection-bar__meta,
-  .ig-bulk-youtube-selection-dock__meta {
-    min-width: 62px;
-    padding-inline: 5px;
-  }
-
-  .ig-bulk-selection-bar button.ig-bulk-selection-bar__download,
-  .ig-bulk-youtube-selection-dock button.ig-bulk-youtube-selection-dock__download {
-    padding-inline: 10px;
-  }
-
-  .ig-bulk-selection-bar button.ig-bulk-selection-bar__download span,
-  .ig-bulk-youtube-selection-dock button.ig-bulk-youtube-selection-dock__download span {
-    display: none;
-  }
-
-  .ig-bulk-youtube-control {
-    gap: 2px;
-    margin-left: 4px;
-  }
-
-  .ig-bulk-youtube-thumbnail-button,
-  .ig-bulk-youtube-transcript-button {
-    width: 36px;
-    padding: 0;
-  }
-
-  .ig-bulk-youtube-thumbnail-button span,
-  .ig-bulk-youtube-transcript-button span {
-    display: none;
-  }
-
-  .ig-bulk-toast-host {
-    bottom: max(68px, calc(env(safe-area-inset-bottom) + 68px));
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .ig-bulk-bottom-menu,
+  .ig-bulk-bottom-menu.is-visible {
+    transform: translateX(-50%);
+  }
+
   .ig-bulk-toast,
-  .ig-bulk-icon-button,
-  .ig-bulk-tile-download,
-  .ig-bulk-youtube-card-controls,
-  .ig-bulk-youtube-page-menu,
+  :is(.ig-bulk-bottom-menu, .ig-bulk-toast-host, .ig-bulk-youtube-control, .ig-bulk-youtube-card-controls) button:active,
+  .ig-bulk-tile-download:active,
+  .ig-bulk-tile-select:active {
+    transform: none;
+  }
+
   .ig-bulk-toast__progress span {
-    animation: none !important;
-    transition-duration: 1ms !important;
+    transition: none;
+  }
+
+  .ig-bulk-icon.is-spinning {
+    animation-duration: 2s;
   }
 }

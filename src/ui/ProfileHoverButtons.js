@@ -3,9 +3,8 @@
     const button = document.createElement("button");
     button.type = "button";
     button.className = "ig-bulk-tile-download";
-    button.title = "Download this media";
-    button.setAttribute("aria-label", "Download this Instagram media");
-    button.innerHTML = `${window.IgBulkIcons.icon("download")}<span>Save</span>`;
+    button.setAttribute("aria-label", "Save this media");
+    button.innerHTML = `${window.IgBulkIcons.icon("download")}<span class="ig-bulk-tip" aria-hidden="true">Save</span>`;
 
     button.addEventListener("click", (event) => {
       event.preventDefault();
